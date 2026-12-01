@@ -28,7 +28,16 @@ const TAGS = {
 // Latest reports listed at first, and how many more each "Show more" adds.
 const LATEST_STEP = 15;
 const CHATTER_KINDS = [
-  { id: 'all', label: 'All' }, { id: 'news', label: 'News' }, { id: 'reddit', label: 'Reddit' }, { id: 'dispatch', label: 'Dispatch' },
+  { id: 'all', label: 'All' }, { id: 'news', label: 'News' }, { id: 'reddit', label: 'Reddit' }, { id: 'dispatch', label: 'Police calls' },
+  { id: 'getitdone', label: 'Get It Done' },
+];
+// What the map can show, each with a button to hide it. Offenses are the counted records; the rest
+// are unverified. Hidden layers are listed in the address as h=calls.reports.
+const LAYERS = [
+  { id: 'offenses', label: 'Offense reports', title: 'The police reports this page counts, one circle per block' },
+  { id: 'calls', label: 'Police calls', title: 'What people called police about, from SDPD’s dispatch log; not confirmed crimes' },
+  { id: 'reports', label: 'Get It Done', title: 'Residents’ reports to the city (graffiti, and others whose words describe a crime); not confirmed crimes' },
+  { id: 'posts', label: 'News and Reddit', title: 'Headlines and posts that name a block or intersection; unverified' },
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -43,15 +52,18 @@ function el(tag, className, text, parent) {
 
 // near: { x, y, r } when the page is narrowed to the area around one block: the block's point (as in
 // hood.places) and the id of one of RADII. It is replaced, never changed in place.
-const state = { beat: null, near: null, range: '365', sev: null, cat: null, mode: 'dots', chatterKind: 'all', chatterShown: 12, latestShown: LATEST_STEP };
+const state = {
+  beat: null, near: null, range: '365', sev: null, cat: null, mode: 'dots', hidden: new Set(),
+  chatterKind: 'all', chatterShown: 12, latestShown: LATEST_STEP,
+};
 const data = { meta: null, city: null, beats: null, hoods: new Map(), feeds: new Map() };
 let ctx = null;
 let map = null;
 let hoodInfo = null;      // Map(beat -> entry of meta.hoods)
 // What is on screen. hood is what the page counts: the neighborhood's own file, or the part of it and
-// its neighbors inside `area` (see loadArea). stories and calls are the unverified items on the map.
+// its neighbors inside `area` (see loadArea). stories, calls and reports are the unverified items on the map.
 const current = {
-  beat: null, view: null, drawn: false, hood: null, area: null, neighborhood: null, feed: null, stories: [], calls: [],
+  beat: null, view: null, drawn: false, hood: null, area: null, neighborhood: null, feed: null, stories: [], calls: [], reports: [],
   mask: null, range: null,
 };
 
@@ -68,13 +80,14 @@ async function loadHood(beat) {
   return data.hoods.get(beat);
 }
 
-// A neighborhood's unverified layers: news and Reddit stories, and police dispatch calls. Either
-// is null when the pipeline has not produced it, and the rest of the page works without them.
+// A neighborhood's unverified layers: news and Reddit stories, police dispatch calls and residents'
+// Get It Done reports. Each is null when the pipeline has not produced it, and the rest of the page
+// works without them.
 async function loadFeed(beat) {
   if (!data.feeds.has(beat)) {
-    const [chatter, dispatch] = await Promise.all(
-      ['chatter', 'dispatch'].map((kind) => json(`data/${kind}/${beat}.json`).catch(() => null)));
-    data.feeds.set(beat, { stories: chatter && chatter.stories, dispatch });
+    const [chatter, dispatch, getitdone] = await Promise.all(
+      ['chatter', 'dispatch', 'getitdone'].map((kind) => json(`data/${kind}/${beat}.json`).catch(() => null)));
+    data.feeds.set(beat, { stories: chatter && chatter.stories, dispatch, getitdone });
   }
   return data.feeds.get(beat);
 }
@@ -132,6 +145,7 @@ function readHash() {
   state.sev = parseSet(p.get('s'), ctx.nSev);
   state.cat = parseSet(p.get('c'), ctx.nCat);
   state.mode = p.get('m') === 'heat' ? 'heat' : 'dots';
+  state.hidden = new Set((p.get('h') || '').split('.').filter((id) => LAYERS.some((l) => l.id === id)));
   urlPlace = whereKey();
 }
 
@@ -144,6 +158,7 @@ function writeHash() {
   if (state.sev) p.set('s', [...state.sev].sort().join('.'));
   if (state.cat) p.set('c', [...state.cat].sort().join('.'));
   if (state.mode !== 'dots') p.set('m', state.mode);
+  if (state.hidden.size) p.set('h', LAYERS.filter((l) => state.hidden.has(l.id)).map((l) => l.id).join('.'));
   const hash = p.toString();
   const moved = whereKey() !== urlPlace;
   urlPlace = whereKey();
@@ -510,9 +525,9 @@ function incidentList(hood, indices, limit = 40) {
   return list;
 }
 
-// The unverified items that have a point on the map: the neighborhood's own stories and police
-// calls, or in an area those of every neighborhood it reaches that fall inside it. A story listed
-// under several neighborhoods (one that says "City Heights") is kept once.
+// The unverified items that have a point on the map: the neighborhood's own stories, police calls
+// and Get It Done reports, or in an area those of every neighborhood it reaches that fall inside it.
+// A story listed under several neighborhoods (one that says "City Heights") is kept once.
 function mapItems(feeds, area) {
   const inside = (x, y) => !area || S.distance(area.x, area.y, x, y) <= area.metres;
   const stories = new Map();
@@ -520,16 +535,24 @@ function mapItems(feeds, area) {
     for (const s of feed.stories || []) if (s.where && inside(s.where.x, s.where.y)) stories.set(s.id, s);
   }
   const calls = feeds.flatMap((feed) => (feed.dispatch ? feed.dispatch.calls : [])).filter((c) => c.x !== null && inside(c.x, c.y));
-  return { stories: [...stories.values()], calls };
+  const reports = feeds.flatMap((feed) => (feed.getitdone ? feed.getitdone.reports : [])).filter((r) => inside(r.x, r.y));
+  return { stories: [...stories.values()], calls, reports };
 }
 
-// The police calls on the map in the period. A call's map point is its block's, so several calls
-// can share one spot; `spot` is that point as "x,y".
-function callsInRange(spot) {
-  return current.calls.filter((c) => c.day > current.range.after && (!spot || `${c.x},${c.y}` === spot));
+// The police calls and Get It Done reports on the map in the period, less any layer that is hidden.
+// Their map point is a block's, so several can share one spot; `spot` is that point as "x,y".
+function atSpot(spot) {
+  const keep = (item) => item.day > current.range.after && (!spot || `${item.x},${item.y}` === spot);
+  return {
+    calls: state.hidden.has('calls') ? [] : current.calls.filter(keep),
+    reports: state.hidden.has('reports') ? [] : current.reports.filter(keep),
+  };
 }
 
-const callsSince = () => dayLabel(current.feed.dispatch.first, { year: false });
+const isGraffiti = (item) => item.what === 'Graffiti';
+
+/** When the police calls ('dispatch') or Get It Done reports ('getitdone') on the map start. */
+const since = (layer) => (current.feed[layer] ? dayLabel(current.feed[layer].first, { year: false }) : 'last month');
 
 const plural = (n, word) => `${F.int(n)} ${word}${n === 1 ? '' : 's'}`;
 const dayLabel = (iso, options) => F.date(new Date(`${iso}T00:00:00Z`), options);
@@ -545,6 +568,33 @@ function callList(calls) {
     if (c.outcome) el('div', 'pop-code', c.outcome[0].toUpperCase() + c.outcome.slice(1), item);
   }
   return list;
+}
+
+function reportList(reports) {
+  const list = el('div', 'pop-list');
+  for (const r of reports) {
+    const item = el('div', 'pop-item', null, list);
+    el('span', 'ring dot', null, item);
+    const line = el('div', null, null, item);
+    el('span', null, `${r.what} `, line);
+    el('span', 'pop-date', `${dayLabel(r.date, { year: false })}, ${F.clock(r.time)}`, line);
+    if (r.text) el('div', 'pop-code pop-quote', `“${r.text}”`, item);
+  }
+  return list;
+}
+
+/** The police calls and residents' reports at one spot, under a line saying what they are. */
+function spotLists(node, { calls, reports }, short) {
+  if (calls.length) {
+    el('div', 'pop-sub pop-more', `${plural(calls.length, 'police call')} since ${since('dispatch')}, not confirmed crimes:`, node);
+    const list = node.appendChild(callList(calls));
+    if (short) list.classList.add('short');
+  }
+  if (reports.length) {
+    el('div', 'pop-sub pop-more', `${plural(reports.length, 'Get It Done report')} to the city since ${since('getitdone')}, unverified:`, node);
+    const list = node.appendChild(reportList(reports));
+    if (short) list.classList.add('short');
+  }
 }
 
 function openPlace(p, lngLat) {
@@ -563,24 +613,24 @@ function openPlace(p, lngLat) {
     around.type = 'button';
     around.addEventListener('click', () => { state.near = { x: place[1], y: place[2], r: radius.id }; update(); });
   }
-  const reports = node.appendChild(incidentList(hood, indices));
-  const calls = callsInRange(`${place[1]},${place[2]}`);
-  if (calls.length) {
-    reports.classList.add('short');                  // two lists have to fit inside the map
-    el('div', 'pop-sub pop-more', `${plural(calls.length, 'police call')} here since ${callsSince()}, not confirmed crimes:`, node);
-    node.appendChild(callList(calls)).classList.add('short');
+  const offenses = node.appendChild(incidentList(hood, indices));
+  const here = atSpot(`${place[1]},${place[2]}`);
+  if (here.calls.length || here.reports.length) {
+    offenses.classList.add('short');                 // several lists have to fit inside the map
+    spotLists(node, here, true);
   }
   map.popup(lngLat || [place[1] / 1e5, place[2] / 1e5], node);
 }
 
-function openCalls(spot, lngLat) {
-  const calls = callsInRange(spot);
-  if (!calls.length || !map) return;
+function openSpot(spot, lngLat) {
+  const here = atSpot(spot);
+  const first = here.calls[0] || here.reports[0];
+  if (!first || !map) return;
   const node = el('div');
-  el('div', 'pop-title', calls[0].place, node);
-  el('div', 'pop-sub', `${plural(calls.length, 'police call')} since ${callsSince()}. A call is what someone reported, not a confirmed crime.`, node);
-  node.appendChild(callList(calls));
-  map.popup(lngLat || [calls[0].x / 1e5, calls[0].y / 1e5], node);
+  el('div', 'pop-title', first.place || 'Reported here', node);
+  el('div', 'pop-sub', 'What people told police or the city. None of it is a confirmed crime.', node);
+  spotLists(node, here, here.calls.length > 0 && here.reports.length > 0);
+  map.popup(lngLat || [first.x / 1e5, first.y / 1e5], node);
 }
 
 function openStory(id, lngLat) {
@@ -601,6 +651,41 @@ function showOnMap(lngLat, open) {
   $('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
   map.flyTo(lngLat);
   open();
+}
+
+/** The buttons that show and hide each layer of the map; each doubles as its key, with a count. */
+function renderLayers(range, total) {
+  const box = $('map-layers');
+  box.replaceChildren();
+  const inRange = (items) => items.filter((item) => item.day > range.after).length;
+  const counts = {
+    offenses: total,
+    calls: inRange(current.calls),
+    reports: inRange(current.reports),
+    posts: current.stories.filter((s) => s.day > range.after && s.day <= range.through).length,
+  };
+  const has = { offenses: true, calls: current.calls.length > 0, reports: current.reports.length > 0, posts: counts.posts > 0 };
+  for (const layer of LAYERS.filter((l) => has[l.id])) {
+    const b = el('button', 'chip layer', null, box);
+    b.type = 'button';
+    b.title = layer.title;
+    if (layer.id === 'offenses') el('span', 'swatch round', null, b).style.background = SEV_VARS[1];
+    else el('span', layer.id === 'posts' ? 'ring' : 'ring dot', null, b);
+    el('span', null, layer.label, b);
+    el('span', 'layer-n', F.int(counts[layer.id]), b);
+    b.setAttribute('aria-pressed', String(!state.hidden.has(layer.id)));
+    b.addEventListener('click', () => {
+      if (state.hidden.has(layer.id)) state.hidden.delete(layer.id);
+      else state.hidden.add(layer.id);
+      map?.closePopup();
+      writeHash();
+      renderExplore(current.hood, current.mask);
+    });
+  }
+  const recent = [has.calls && 'police calls', has.reports && 'Get It Done reports'].filter(Boolean);
+  $('map-layers-note').textContent = recent.length && range.days !== 30
+    ? `The ${recent.join(' and ')} go back ${current.feed.dispatch ? current.feed.dispatch.days : current.feed.getitdone.days} days, whatever the period.`
+    : '';
 }
 
 function renderExplore(hood, mask) {
@@ -626,21 +711,28 @@ function renderExplore(hood, mask) {
       properties: { p, n: e.n, w: Math.sqrt(e.n / busiest), sev: e.sev.findIndex((v) => v > 0) },
     });
   }
-  const pins = current.stories.filter((s) => s.day > range.after && s.day <= range.through);
-  const spots = new Map();                           // "x,y" -> a police call there
-  for (const c of callsInRange()) spots.set(`${c.x},${c.y}`, c);
+  const pins = state.hidden.has('posts') ? [] : current.stories.filter((s) => s.day > range.after && s.day <= range.through);
+  const shown = atSpot();
+  // "x,y" -> how many calls and reports there, and whether all of them are graffiti
+  const spots = new Map();
+  for (const item of [...shown.calls, ...shown.reports]) {
+    const key = `${item.x},${item.y}`;
+    const e = spots.get(key) || { x: item.x, y: item.y, n: 0, light: true };
+    spots.set(key, { ...e, n: e.n + 1, light: e.light && isGraffiti(item) });
+  }
   if (map) {
     const point = (x, y, properties) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x / 1e5, y / 1e5] }, properties });
     map.setPlaces({ type: 'FeatureCollection', features });
     map.setChatter({
       type: 'FeatureCollection',
       features: [
-        ...[...spots].map(([spot, c]) => point(c.x, c.y, { id: `calls:${spot}`, dispatch: true })),
-        ...pins.map((s) => point(s.where.x, s.where.y, { id: s.id })),
+        ...[...spots].map(([key, e]) => point(e.x, e.y, { id: `spot:${key}`, kind: 'spot', n: e.n, light: e.light })),
+        ...pins.map((s) => point(s.where.x, s.where.y, { id: s.id, kind: 'post' })),
       ],
     });
-    map.setMode(state.mode);
+    map.setMode(state.mode, !state.hidden.has('offenses'));
   }
+  renderLayers(range, total);
   const note = $('map-note');
   const { area } = current;
   if (area) {
@@ -649,6 +741,8 @@ function renderExplore(hood, mask) {
     const back = el('button', 'link', `Show all of ${hoodInfo.get(state.beat).name}`, note);
     back.type = 'button';
     back.addEventListener('click', () => goTo(state.beat));
+  } else if (state.hidden.has('offenses')) {
+    note.textContent = 'Offense reports are hidden; the map shows only what people reported, none of it confirmed. Click a mark for what was said there.';
   } else {
     note.textContent = total
       ? `${F.int(mapped)} of ${F.int(total)} reports ${range.phrase} are on the map. `
@@ -659,7 +753,8 @@ function renderExplore(hood, mask) {
 
   const legend = $('map-legend');
   legend.replaceChildren();
-  if (state.mode === 'dots') {
+  const offenses = !state.hidden.has('offenses');
+  if (offenses && state.mode === 'dots') {
     el('div', null, 'Most serious report on the block', legend);
     const row = el('div', 'row', null, legend);
     data.meta.severities.forEach((s, i) => {
@@ -667,19 +762,20 @@ function renderExplore(hood, mask) {
       el('span', null, s.label, row);
     });
     el('div', null, 'Bigger circle = more reports', legend);
-  } else {
+  } else if (offenses) {
     el('div', null, 'Brighter = more reports nearby', legend);
   }
-  if (pins.length) {
+  const key = (symbol, text) => {
     const row = el('div', 'row', null, legend);
-    el('span', 'ring', null, row);
-    el('span', null, 'Unverified news or Reddit post', row);
-  }
-  if (spots.size) {
-    const row = el('div', 'row', null, legend);
-    el('span', 'ring dot', null, row);
-    el('span', null, `Police call since ${callsSince()}, unverified`, row);
-  }
+    el('span', symbol, null, row);
+    el('span', null, text, row);
+  };
+  const marks = [...spots.values()];
+  if (marks.length || pins.length) el('div', 'legend-head', 'Unverified', legend);
+  if (marks.some((e) => !e.light)) key('ring dot', 'Police call or report to the city');
+  if (marks.some((e) => e.light)) key('ring dot hollow', 'Only graffiti reported');
+  if (pins.length) key('ring', 'News or Reddit post');
+  $('map-key').hidden = !legend.childElementCount;
 
   // by type, with the year-over-year change where the period allows one
   const byCat = S.countByCategory(hood, mask, ctx, range.after, range.through);
@@ -802,14 +898,17 @@ function renderNearby(cmask) {
       : 'Busy commercial areas draw more reports than their size suggests; there are no population figures here.');
 }
 
-/** Scroll to a spot on the map and open what is there, first widening the period or leaving the area if either hides the pin. */
-async function findOnMap(day, x, y, open) {
+/** Scroll to a spot on the map and open what is there, first widening the period, leaving the area
+ * or showing the layer if any of them hides the pin. */
+async function findOnMap(day, x, y, open, layer) {
   const { area } = current;
   const tooOld = !(day > current.range.after);
   const outside = area && S.distance(area.x, area.y, x, y) > area.metres;
+  const hidden = state.hidden.delete(layer);
   if (tooOld) state.range = 'all';
   if (outside) state.near = null;
   if (tooOld || outside) await update();
+  else if (hidden) { writeHash(); renderExplore(current.hood, current.mask); }
   showOnMap([x / 1e5, y / 1e5], open);
 }
 
@@ -827,7 +926,7 @@ function feedStory(li, s) {
   if (s.where && map) {
     const b = el('button', 'link', `On the map: ${s.where.label}`, li);
     b.type = 'button';
-    b.addEventListener('click', () => findOnMap(s.day, s.where.x, s.where.y, () => openStory(s.id)));
+    b.addEventListener('click', () => findOnMap(s.day, s.where.x, s.where.y, () => openStory(s.id), 'posts'));
   }
 }
 
@@ -846,11 +945,48 @@ function feedCalls(li, date, calls) {
     if (c.x !== null && map) {
       const b = el('button', 'link', c.place, what);
       b.type = 'button';
-      b.addEventListener('click', () => findOnMap(c.day, c.x, c.y, () => openCalls(`${c.x},${c.y}`)));
+      b.addEventListener('click', () => findOnMap(c.day, c.x, c.y, () => openSpot(`${c.x},${c.y}`), 'calls'));
     } else {
       el('span', null, c.place, what);
     }
     if (c.outcome) el('span', 'call-outcome', ` · ${c.outcome}`, what);
+  }
+}
+
+/** One day's Get It Done reports as a single feed entry, each with the reporter's words. */
+function feedReports(li, date, reports) {
+  const meta = el('div', 'feed-meta', null, li);
+  el('span', null, dayLabel(date), meta);
+  el('span', null, 'Get It Done', meta);
+  for (const t of new Set(reports.map((r) => r.tag))) el('span', 'tag', TAGS[t] || t, meta);
+  el('div', 'feed-title', plural(reports.length, 'report') + ' to the city', li);
+  const rows = el('ul', 'calls', null, li);
+  const placeLink = (r, parent) => {
+    if (map) {
+      const b = el('button', 'link', r.place || 'on the map', parent);
+      b.type = 'button';
+      b.addEventListener('click', () => findOnMap(r.day, r.x, r.y, () => openSpot(`${r.x},${r.y}`), 'reports'));
+    } else if (r.place) {
+      el('span', null, r.place, parent);
+    }
+  };
+  // The reports whose words describe a crime, each with those words; then the day's graffiti on one line.
+  for (const r of reports.filter((x) => !isGraffiti(x))) {
+    const row = el('li', null, null, rows);
+    el('span', 'call-time', F.clock(r.time), row);
+    const what = el('span', null, `${r.what} · `, row);
+    placeLink(r, what);
+    if (r.text) el('span', 'call-quote', `“${r.text}”`, what);
+  }
+  const graffiti = reports.filter(isGraffiti);
+  if (graffiti.length) {
+    const row = el('li', null, null, rows);
+    el('span', 'call-time', graffiti.length === 1 ? F.clock(graffiti[0].time) : '', row);
+    const what = el('span', null, `Graffiti${graffiti.length > 1 ? ` ×${graffiti.length}` : ''} · `, row);
+    graffiti.forEach((r, i) => {
+      if (i) what.append(', ');
+      placeLink(r, what);
+    });
   }
 }
 
@@ -860,23 +996,30 @@ function renderChatter() {
   const more = $('chatter-more');
   list.replaceChildren();
   $('chatter-filter').replaceChildren();
-  const { dispatch } = current.feed;
+  const { dispatch, getitdone } = current.feed;
   const stories = current.feed.stories || [];
-  section.hidden = !current.feed.stories && !dispatch;      // the pipeline has collected neither
-  const days = new Map();                            // date -> that day's police calls, newest first
-  for (const c of dispatch ? dispatch.calls : []) {
-    if (!days.has(c.date)) days.set(c.date, []);
-    days.get(c.date).push(c);
-  }
-  if (!stories.length && !days.size) {
+  section.hidden = !current.feed.stories && !dispatch && !getitdone;      // the pipeline has collected none
+  const byDay = (items) => {                         // date -> that day's items, newest first
+    const days = new Map();
+    for (const item of items) {
+      if (!days.has(item.date)) days.set(item.date, []);
+      days.get(item.date).push(item);
+    }
+    return days;
+  };
+  const callDays = byDay(dispatch ? dispatch.calls : []);
+  const reportDays = byDay(getitdone ? getitdone.reports : []);
+  if (!stories.length && !callDays.size && !reportDays.size) {
     more.hidden = true;
+    const window = dispatch || getitdone;
     el('li', 'feed-excerpt', `Nothing for ${hoodInfo.get(state.beat).name}. No collected news story or Reddit post names it`
-      + `${dispatch ? `, and police logged no call about a possible crime there in the ${dispatch.days} days to ${dayLabel(dispatch.through)}` : ''}.`, list);
+      + `${window ? `, and neither police calls nor reports to the city mention a possible crime there in the ${window.days} days to ${dayLabel(window.through)}` : ''}.`, list);
     return;
   }
   const everything = [
     ...stories.map((s) => ({ kind: s.kind, date: s.date, story: s })),
-    ...[...days].map(([date, calls]) => ({ kind: 'dispatch', date, calls })),
+    ...[...callDays].map(([date, calls]) => ({ kind: 'dispatch', date, calls })),
+    ...[...reportDays].map(([date, reports]) => ({ kind: 'getitdone', date, reports })),
   ];
   // Offer only the kinds this neighborhood has, and no choice at all when it has just one. A kind
   // from a source added since (one not in CHATTER_KINDS) is offered under its own name.
@@ -894,13 +1037,15 @@ function renderChatter() {
       renderChatter();
     });
   }
-  // Newest day first. A day's police calls are one entry, after that day's stories.
+  // Newest day first. A day's police calls are one entry, and its reports to the city another, after that day's stories.
+  const order = (e) => (e.calls ? 1 : e.reports ? 2 : 0);
   const entries = everything.filter((e) => state.chatterKind === 'all' || e.kind === state.chatterKind)
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (a.kind === 'dispatch') - (b.kind === 'dispatch')));
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : order(a) - order(b)));
   for (const e of entries.slice(0, state.chatterShown)) {
     const li = el('li', null, null, list);
     if (e.story) feedStory(li, e.story);
-    else feedCalls(li, e.date, e.calls);
+    else if (e.calls) feedCalls(li, e.date, e.calls);
+    else feedReports(li, e.date, e.reports);
   }
   more.hidden = entries.length <= state.chatterShown;
   more.textContent = `Show more (${F.int(entries.length - state.chatterShown)} left)`;
@@ -974,27 +1119,36 @@ function renderMethod() {
     el('p', null, 'The dashed columns take the average of the last 12 fully reported months and adjust it for the time of year, using the citywide seasonal pattern. '
       + 'The range is where 9 in 10 past months actually landed when the same rule was applied to this neighborhood’s own history. It says what “no change” would look like; it does not predict events.', d);
   });
-  block('News, Reddit and police dispatch', (d) => {
+  block('News, Reddit, police calls and reports to the city', (d) => {
     el('p', null, 'Headlines come from Google News and local outlets’ own feeds, and posts from Reddit (read from its public feeds, or from Arctic Shift, a public archive of Reddit posts), kept when they name the neighborhood (or were posted in its own subreddit) and read like a crime or police-activity report. '
       + 'A story that names a wider area, such as City Heights or Clairemont, is listed under every neighborhood in that area. '
       + 'A simple keyword filter makes these calls, so expect some misses and a few wrong picks, more of them for neighborhoods whose names are also ordinary words or places elsewhere. '
       + 'Posts are unverified, a post is placed on the map only when it names an intersection or block, '
       + 'and the number of posts says nothing about the amount of crime. No usernames are stored.', d);
     callsNote = el('p', null, null, d);
+    reportsNote = el('p', null, null, d);
   });
 }
 
-let callsNote = null;     // the one paragraph of the method section that is about the neighborhood on screen
+// the paragraphs of the method section that are about the neighborhood on screen
+let callsNote = null;
+let reportsNote = null;
 
-function renderCallsNote() {
+function renderFeedNotes() {
   const calls = current.feed.dispatch;
   callsNote.hidden = !calls;
-  if (!calls) return;
-  callsNote.textContent = `Police calls come from SDPD’s dispatch log (calls for service), which the city publishes about two days behind. This page lists the ${calls.days} days to ${dayLabel(calls.through)} `
+  if (calls) callsNote.textContent = `Police calls come from SDPD’s dispatch log (calls for service), which the city publishes about two days behind. This page lists the ${calls.days} days to ${dayLabel(calls.through)} `
     + `for ${hoodInfo.get(calls.beat).name}: ${F.int(calls.calls.length)} of the ${F.int(calls.logged)} calls logged there. The rest were about something other than a possible crime `
     + '(noise, parking, welfare checks, traffic stops, alarms) or were cancelled, duplicates or unfounded. '
     + 'A call is what someone told a dispatcher, not a confirmed crime, and most end without a report. “Reported afterwards” means the caller found out later instead of seeing it happen. '
     + 'Calls are never added to the counts on this page, and their place on the map is the block or intersection, not the address.';
+  const reports = current.feed.getitdone;
+  reportsNote.hidden = !reports;
+  if (!reports) return;
+  reportsNote.textContent = 'Reports to the city come from Get It Done, the app and website where residents report problems; the city publishes every request and updates the files daily. '
+    + `This page lists the ${reports.days} days to ${dayLabel(reports.through)} for ${hoodInfo.get(reports.beat).name}: ${F.int(reports.reports.length)} of the ${F.int(reports.logged)} requests made there. `
+    + 'Nearly all requests are about potholes, streetlights, parking or trash. The ones kept are graffiti, and any other request whose own words describe a crime (an encampment report that says cars are being broken into, an abandoned car that was stolen), picked by the same keyword filter as the news. '
+    + 'They are what a resident said, not confirmed crimes, and are never added to the counts. Each is drawn on the nearest block the police records know, when one is within about 80 metres. Phone numbers and e-mail addresses are taken out of what reporters wrote.';
 }
 
 /** The address bar already holds the whole view; put it on the clipboard and say so for a moment. */
@@ -1064,7 +1218,7 @@ async function update() {
   renderNearby(cmask);
   renderChatter();
   renderMethod();
-  renderCallsNote();
+  renderFeedNotes();
   main.setAttribute('aria-busy', 'false');
 }
 
@@ -1089,13 +1243,15 @@ async function start() {
     chatterColor: CHATTER_COLOR,
     onBeat: goTo,
     onPlace: (p, lngLat) => openPlace(p, lngLat),
-    onChatter: (id, lngLat) => (id.startsWith('calls:') ? openCalls(id.slice(6), lngLat) : openStory(id, lngLat)),
+    onChatter: (id, lngLat) => (id.startsWith('spot:') ? openSpot(id.slice(5), lngLat) : openStory(id, lngLat)),
     onHoverBeat: (name) => {
       $('map-hover').hidden = !name;
       if (name) $('map-hover').textContent = `${name} · click to switch`;
     },
   });
 
+  // On a phone the key would cover a third of the map; it starts folded there.
+  if (window.matchMedia('(max-width: 560px)').matches) $('map-key').open = false;
   $('reset').addEventListener('click', () => { state.sev = null; state.cat = null; update(); });
   $('area-clear').addEventListener('click', () => goTo(state.beat));
   $('trend-table-toggle').addEventListener('click', (e) => {

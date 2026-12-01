@@ -130,3 +130,8 @@ DIVISIONS = {
     1: "Northern", 2: "Northeastern", 3: "Eastern", 4: "Southeastern", 5: "Central",
     6: "Western", 7: "Southern", 8: "Mid-City", 9: "Northwestern",
 }
+
+# Get It Done (311): residents' reports to the city. How many days of them the dashboard lists for
+# each neighborhood; which reports are kept is decided in pipeline/getitdone.py.
+GETITDONE_URL = PORTAL + "/get_it_done_reports/get_it_done_requests_{name}_datasd.csv"   # "open", or "closed_2026"
+GETITDONE_DAYS = 30

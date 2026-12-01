@@ -4,7 +4,7 @@ A dashboard that answers one question about one neighborhood: **how much crime i
 
 ![The dashboard, opened on North Park](docs/dashboard.png)
 
-It is built from the San Diego Police Department's public offense records (January 2020 to a day or two ago), with an unofficial layer of local news headlines, Reddit posts and recent police dispatch calls on top. Rates per resident use the 2020 Census. There is no server and no database. A Python script turns the city's CSV files into small JSON files, and a plain HTML and JavaScript page reads them.
+It is built from the San Diego Police Department's public offense records (January 2020 to a day or two ago), with an unofficial layer of local news headlines, Reddit posts, recent police dispatch calls and residents' Get It Done reports on top. Rates per resident use the 2020 Census. There is no server and no database. A Python script turns the city's CSV files into small JSON files, and a plain HTML and JavaScript page reads them.
 
 ## Run it
 
@@ -23,7 +23,7 @@ Run `refresh` again whenever you want newer data. The city rewrites its files ev
 
 | Command | What it does |
 | --- | --- |
-| `python -m pipeline fetch` | Downloads the SDPD files, offense reports and this year's dispatch log, into `data/` (about 290 MB; files that have not changed are skipped) |
+| `python -m pipeline fetch` | Downloads the city's files into `data/`: SDPD offense reports, this year's dispatch log, and this year's Get It Done requests (files that have not changed are skipped) |
 | `python -m pipeline build` | Turns `data/` into `site/data/` (about 20 seconds) |
 | `python -m pipeline chatter` | Collects news and Reddit posts about every neighborhood into `chatter/items.jsonl` (about 6 minutes, most of it one Google News search per neighborhood name). The published dashboard does this itself every morning and commits what it finds, so a local run is optional; pull first if you do one. It needs a build first, which is what knows the neighborhoods. Add `--backfill` once to dig for older items (about 40 minutes, because Reddit allows one search a minute), or `--offline` to re-score what is stored without fetching |
 | `python -m pipeline serve` | Serves `site/` at http://localhost:8000 |
@@ -41,7 +41,7 @@ Any neighborhood can be opened from the menu or by clicking it on the map, and e
 - **Around one block.** A block's pop-up has a link that narrows the whole page to a quarter or half mile around that block, across neighborhood lines: the headline, the trend, the map and the lists. Beside the count is what the neighborhood's own count comes to for an area that size, and the trend is drawn against the neighborhood's. Bookmark it to keep the view around your own block.
 - **By type, busiest blocks, latest reports**, all for the period you pick (30 days, 3 months, 12 months, or everything since 2020).
 - **Next-door neighborhoods**, compared on the same footing: offenses, offenses per 1,000 residents and per square mile, and the change.
-- **What people are saying**, for whichever neighborhood is open. News and Reddit posts that name it, grouped so one incident covered by eight outlets shows once. A post that names an intersection or block is pinned on the map. Police dispatch calls from the last 30 days are listed day by day and drawn as small dots on their blocks.
+- **What people are saying**, for whichever neighborhood is open. News and Reddit posts that name it, grouped so one incident covered by eight outlets shows once. A post that names an intersection or block is pinned on the map. Police dispatch calls and Get It Done reports from the last 30 days are listed day by day and drawn as small dots on their blocks (a hollow ring where the only report was graffiti). Buttons above the map show or hide each layer, offenses included, with a count beside each.
 
 Severity and type filters at the top apply to everything. The filters, period, neighborhood and area are kept in the URL, so a view can be bookmarked, or shared with the Copy link button beside the filters. The browser's Back button returns to the neighborhood or area you were looking at before; changing a filter or the period does not add a step to go back through.
 
@@ -94,13 +94,14 @@ News, Reddit, archive ─chatter─▶ chatter/items.jsonl ───────
 | `pipeline/chatter.py` | News and Reddit: fetch, match to neighborhoods by name, score for relevance, group into stories, locate intersections |
 | `pipeline/census.py`, `census/blocks_2020.csv` | Residents: the 2020 Census count for every block in the county (kept in the repository), and the rules that turn blocks into a neighborhood's residents |
 | `pipeline/dispatch.py` | Police dispatch: each neighborhood's recent calls about a possible crime, in plain words, placed on their blocks |
+| `pipeline/getitdone.py` | Get It Done (311): residents' recent reports of graffiti, and of anything else whose own words describe a crime, placed on their blocks |
 | `pipeline/config.py` | Home neighborhood, data URLs, the fewest residents a rate needs, chatter settings |
 | `site/js/stats.js` | Every number on the page, as pure functions |
 | `site/js/charts.js`, `map.js`, `app.js` | Hand-drawn SVG charts, the MapLibre map, and the page logic |
 | `analysis/backtest.py` | The replay behind decision 3 |
 | `tests/` | Python tests, including a full build of a tiny made-up city, and JavaScript tests for the statistics |
 
-The build is rerun from scratch every time, because the city rewrites past years as investigations proceed. It writes to a temporary folder and swaps it in only on success. The page loads about 400 KB of its own files up front, then three files for the neighborhood on screen: its offenses (North Park's is 400 KB), its stories and its police calls. The view around a block loads the same three for each neighborhood its circle comes near, and picks the records inside the circle out of them in the browser.
+The build is rerun from scratch every time, because the city rewrites past years as investigations proceed. It writes to a temporary folder and swaps it in only on success. The page loads about 400 KB of its own files up front, then four files for the neighborhood on screen: its offenses (North Park's is 400 KB), its stories, its police calls and its Get It Done reports. The view around a block loads the same four for each neighborhood its circle comes near, and picks the records inside the circle out of them in the browser.
 
 The only Python dependency is DuckDB. The page uses MapLibre GL from a CDN and CARTO's free Dark Matter basemap, with no build step and no API keys.
 
@@ -119,7 +120,7 @@ The JavaScript suite includes a check that the browser's year-over-year counts m
 
 GitHub switches off scheduled workflows in a repository that has had no commits for 60 days. The scheduled run re-enables its own workflow each morning, which resets that clock, so the page keeps updating without anyone pushing.
 
-The workflow does not collect news or Reddit posts (Reddit turns away requests from cloud servers). It publishes whatever is in `chatter/items.jsonl`, so run `python -m pipeline chatter` locally and commit that file when you want the feed updated. Dispatch calls come with the city's files, so the published page gets those fresh every morning.
+Each run also collects news and Reddit posts and commits what it found to `chatter/items.jsonl`. Reddit turns away requests from cloud servers, so there its posts come from Arctic Shift, a public archive that runs a little behind; running `python -m pipeline chatter` on your own computer reads Reddit directly. Dispatch calls and Get It Done reports come with the city's files, so the published page gets those fresh every morning.
 
 ## Limits
 
@@ -132,6 +133,7 @@ The workflow does not collect news or Reddit posts (Reddit turns away requests f
 - The public CSV files carry the date of an offense but not the time of day.
 - The chatter filter is keyword rules, and a story is matched to a neighborhood by name. It misses some relevant posts and keeps a few irrelevant ones, more of them where the name is also a place somewhere else (Sacramento has an Oak Park, the Bay Area a Burlingame). Twelve of SDPD's names are too ordinary to search for at all (`CHATTER_SKIP` in [pipeline/config.py](pipeline/config.py)); those neighborhoods get their police calls, and stories that use a wider name such as City Heights. Coverage is uneven: when this was written the typical neighborhood had about 40 stories, Pacific Beach had 178, and ten had none. The number of posts says nothing about the amount of crime.
 - Chatter history is thin. Google News returns at most 100 headlines for a name (`--backfill` searches the names that fill that one half-year at a time, which recovers the notable older events, not everything), Reddit's search returns the 100 newest posts with a crime word (about a month of r/sandiego; `--backfill` reaches back about three months, and a year or two for posts that name a neighborhood), and an outlet's own feed holds only its last few days. The published dashboard runs `chatter` every morning, which keeps up with all of them; the Reddit archive also fills in any gap of up to 90 days since the newest stored post.
+- A Get It Done report is what a resident told the city, not a confirmed crime. Only graffiti is kept by type; any other request (an encampment, an abandoned car, illegal dumping) is kept only when the reporter's words pass the same keyword filter as the news, so most reports that mention a crime in passing are missed and a few are kept wrongly. A report is drawn on the nearest block with an offense on record when one is within about 80 metres, otherwise at its own spot. Phone numbers and e-mail addresses are taken out of the words shown.
 - A dispatch call is what someone told a dispatcher, not a confirmed crime, and most end without a report. Only the last 30 days are shown, and only the call types that describe a possible crime (the table in [pipeline/dispatch.py](pipeline/dispatch.py)). The log has no coordinates, so a call's neighborhood is SDPD's own label (decision 2 cannot be applied to it) and a call is drawn only on a block that already has an offense on record: 89% of calls across the city when this was written, 114 of 117 in North Park. The log runs about two days behind.
 - Nextdoor, Facebook groups, Threads and X are not sources. None of them has a public feed: posts sit behind a login, and their APIs are closed, paid, or approval-only. Reading them would mean scraping with a personal account, which breaks their terms and breaks whenever the site changes.
 - The outlook is the past year's level adjusted for season. It describes what "no change" would look like and does not predict events.
@@ -146,7 +148,7 @@ The workflow does not collect news or Reddit posts (Reddit turns away requests f
 
 ## Data and credits
 
-- [Police NIBRS Crime Offenses](https://data.sandiego.gov/datasets/police-nibrs/), [Police Calls for Service](https://data.sandiego.gov/datasets/police-calls-for-service/) and [Police Beats](https://data.sandiego.gov/datasets/police-beats/), City of San Diego open data portal.
+- [Police NIBRS Crime Offenses](https://data.sandiego.gov/datasets/police-nibrs/), [Police Calls for Service](https://data.sandiego.gov/datasets/police-calls-for-service/), [Get It Done Reports](https://data.sandiego.gov/datasets/get-it-done-reports/) and [Police Beats](https://data.sandiego.gov/datasets/police-beats/), City of San Diego open data portal.
 - [2020 Census Redistricting Data (P.L. 94-171)](https://www.census.gov/programs-surveys/decennial-census/about/rdo/summary-files.html), U.S. Census Bureau: people, and people in group quarters, by census block.
 - Basemap © [CARTO](https://carto.com/attributions), map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, drawn with [MapLibre GL JS](https://maplibre.org/).
 - Headlines from Google News RSS and from the RSS feeds of NBC 7, FOX 5, 10News, CBS 8, Times of San Diego, KPBS and Patch; posts from Reddit's public RSS feeds, and the same subreddits through [Arctic Shift](https://arctic-shift.photon-reddit.com), a public archive of Reddit posts that answers the cloud servers Reddit turns away. All are shown as title, source, a short excerpt and a link. No usernames are stored.

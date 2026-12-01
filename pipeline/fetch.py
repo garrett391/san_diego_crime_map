@@ -32,6 +32,10 @@ def sources(years: list[int] | None = None, today: date | None = None) -> list[t
     reach = today - timedelta(days=config.DISPATCH_DAYS + 7)
     files += [(f"pd_calls_for_service_{y}_datasd.csv", config.CALLS_URL.format(year=y))
               for y in range(reach.year, today.year + 1)]
+    # Get It Done: the requests still open, and those closed this year (and last year's, the same way).
+    reach = today - timedelta(days=config.GETITDONE_DAYS + 7)
+    for name in ["open"] + [f"closed_{y}" for y in range(reach.year, today.year + 1)]:
+        files.append((f"get_it_done_requests_{name}_datasd.csv", config.GETITDONE_URL.format(name=name)))
     return files
 
 

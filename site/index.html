@@ -88,10 +88,14 @@
       </header>
       <div class="grid-explore">
         <div class="col">
+          <div class="map-layers">
+            <div class="chips" id="map-layers" role="group" aria-label="Show on the map"></div>
+            <p class="note" id="map-layers-note"></p>
+          </div>
           <div class="card map-card">
             <div id="map"></div>
             <p class="map-hover" id="map-hover" hidden></p>
-            <div class="map-legend" id="map-legend"></div>
+            <details class="map-legend" id="map-key" open><summary>Key</summary><div class="map-key-body" id="map-legend"></div></details>
           </div>
           <p class="note" id="map-note"></p>
           <div class="card">

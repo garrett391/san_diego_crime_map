@@ -221,12 +221,23 @@ tr.clickable:hover td { background: var(--wash); }
   background: rgba(26, 26, 25, 0.92); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px; font-size: 12px; color: var(--text-2);
 }
-.map-legend { bottom: 10px; display: grid; gap: 4px; max-width: 250px; }
+.map-legend { bottom: 10px; max-width: 250px; }
+.map-legend summary { cursor: pointer; color: var(--muted); }
+.map-legend[open] summary { margin-bottom: 4px; }
+.map-key-body { display: grid; gap: 4px; }
 .map-legend .row { display: flex; align-items: center; gap: 6px; }
+.map-key-body .legend-head { margin-top: 2px; color: var(--muted); }
 .map-legend .row span:not(.swatch):not(.ring) { margin-right: 6px; }
 .map-hover { top: 10px; pointer-events: none; }
 .ring { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--chatter); background: rgba(217, 89, 38, 0.2); flex: none; }
-.ring.dot { width: 8px; height: 8px; margin: 0 2px; border: 0; background: var(--chatter); }   /* a police call */
+.ring.dot { width: 8px; height: 8px; margin: 0 2px; border: 0; background: var(--chatter); }   /* police calls or reports to the city */
+.ring.dot.hollow { width: 7px; height: 7px; margin: 0 2.5px; border: 1.25px solid var(--chatter); background: transparent; }   /* graffiti only */
+.map-layers { display: grid; gap: 4px; }
+.map-layers .note:empty { display: none; }
+.chip.layer .ring, .chip.layer .swatch { opacity: 0.35; }
+.chip.layer[aria-pressed="true"] .ring, .chip.layer[aria-pressed="true"] .swatch { opacity: 1; }
+.layer-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pop-quote { font-style: italic; }
 .maplibregl-popup { z-index: 3; }      /* over the legend, which a pop-up near the bottom edge reaches */
 .maplibregl-popup-content { background: #262624; color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font: inherit; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
 .maplibregl-popup-anchor-top .maplibregl-popup-tip, .maplibregl-popup-anchor-top-left .maplibregl-popup-tip, .maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: #262624; }
@@ -258,6 +269,7 @@ tr.clickable:hover td { background: var(--wash); }
 .calls li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); gap: 8px; }
 .call-time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .call-outcome { color: var(--muted); }
+.call-quote { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #chatter-more { margin-top: 12px; }
 #chatter-filter { margin-bottom: 4px; }
 

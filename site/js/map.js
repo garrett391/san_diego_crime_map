@@ -1,6 +1,7 @@
 // The map: neighborhood outlines, one circle per hundred-block (sized by reports, colored by the
-// most serious one), an optional density view, unverified chatter pins and police-call dots, and
-// the edge of the area around a block when the page is narrowed to one.
+// most serious one), an optional density view, unverified chatter pins and a dot on each block with
+// police calls or residents' reports, and the edge of the area around a block when the page is
+// narrowed to one.
 // MapLibre GL comes from a <script> tag in index.html; the basemap is CARTO's free Dark Matter style.
 
 const BASEMAP = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
@@ -96,19 +97,25 @@ export function createMap(container, { beats, sevColors, chatterColor, onBeat, o
         },
       }, under);
 
-      // Unverified items: a wide ring for a news or Reddit post, a small solid dot for a police call
-      // (there are many more of those, and each sits on the same point as its block's circle).
-      const call = ['boolean', ['get', 'dispatch'], false];
+      // Unverified items: a wide ring for a news or Reddit post, and a small dot on a block with police
+      // calls or residents' reports (there are many more of those, and each sits on the same point as
+      // its block's circle), a little bigger the more there are. A block where the only thing
+      // reported was graffiti gets a hollow ring instead, which is easy to look past.
+      const spot = ['==', ['get', 'kind'], 'spot'];
+      const light = ['boolean', ['get', 'light'], false];
+      const more = ['min', 1.5, ['+', 0.8, ['*', 0.2, ['coalesce', ['get', 'n'], 1]]]];
       map.addSource('chatter', { type: 'geojson', data: EMPTY });
       map.addLayer({
         id: 'chatter', type: 'circle', source: 'chatter',
+        // posts underneath, then graffiti, then calls and reports on top
+        layout: { 'circle-sort-key': ['case', ['!', spot], 0, light, 1, 2] },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'],
-            11, ['case', call, 1.5, 6], 14, ['case', call, 3.5, 13], 17, ['case', call, 7, 26]],
+            11, ['case', spot, ['*', 1.5, more], 6], 14, ['case', spot, ['*', 3.5, more], 13], 17, ['case', spot, ['*', 7, more], 26]],
           'circle-color': chatterColor,
-          'circle-opacity': ['case', call, 1, 0.2],
-          'circle-stroke-color': ['case', call, '#0d0d0d', chatterColor],
-          'circle-stroke-width': ['case', call, 1, 1.5],
+          'circle-opacity': ['case', ['all', spot, ['!', light]], 1, spot, 0, 0.2],
+          'circle-stroke-color': ['case', ['all', spot, ['!', light]], '#0d0d0d', chatterColor],
+          'circle-stroke-width': ['case', ['all', spot, ['!', light]], 1, spot, 1.25, 1.5],
         },
       }, under);
 
@@ -156,10 +163,11 @@ export function createMap(container, { beats, sevColors, chatterColor, onBeat, o
     },
     setPlaces(collection) { ready.then(() => map.getSource('places').setData(collection)); },
     setChatter(collection) { ready.then(() => map.getSource('chatter').setData(collection)); },
-    setMode(mode) {
+    /** mode: 'dots' or 'heat'; offenses: false hides the offense layer, leaving the unverified ones. */
+    setMode(mode, offenses = true) {
       ready.then(() => {
-        map.setLayoutProperty('heat', 'visibility', mode === 'heat' ? 'visible' : 'none');
-        map.setLayoutProperty('places', 'visibility', mode === 'heat' ? 'none' : 'visible');
+        map.setLayoutProperty('heat', 'visibility', offenses && mode === 'heat' ? 'visible' : 'none');
+        map.setLayoutProperty('places', 'visibility', offenses && mode !== 'heat' ? 'visible' : 'none');
       });
     },
     popup(lngLat, node) {

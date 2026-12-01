@@ -24,3 +24,11 @@ def test_refresh_survives_a_failed_chatter_run(monkeypatch, capsys):
     monkeypatch.setattr(pipeline.chatter, "collect", no_network)
     assert main(["refresh"]) == 0
     assert "keeping what was already stored" in capsys.readouterr().out
+
+
+def test_a_failed_get_it_done_download_does_not_fail_fetch(monkeypatch):
+    results = {"pd_nibrs_2026_datasd.csv": "unchanged", "get_it_done_requests_open_datasd.csv": "failed (timed out)"}
+    monkeypatch.setattr(pipeline.fetch, "fetch", lambda years=None, force=False: results)
+    assert main(["fetch"]) == 0
+    results["pd_nibrs_2026_datasd.csv"] = "failed (timed out)"
+    assert main(["fetch"]) == 1

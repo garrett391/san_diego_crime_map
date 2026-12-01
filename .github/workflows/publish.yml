@@ -46,7 +46,11 @@ jobs:
           key: sdpd-data-${{ github.run_id }}
           restore-keys: sdpd-data-
       - run: python -m pipeline fetch
-      - run: python -m pipeline build
+      # The layers' one-line summaries are repeated as notes on the run's page.
+      - name: Build
+        run: |
+          python -m pipeline build | tee build.log
+          grep -E "(dispatch|getitdone):" build.log | sed -E 's/^ +/::notice title=Build::/' || true
       # Optional: a failure here leaves the stored items on the page, as the build already put them.
       - name: Collect news and Reddit posts
         continue-on-error: true

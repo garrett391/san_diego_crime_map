@@ -92,6 +92,12 @@ def built(tmp_path_factory):
                          "disposition", "beat"])
         writer.writerow(["call-1", "2026-06-29 21:15:00.000", "3000", "", "UNIVERSITY", "AVE", "", "", "459", "R", "101"])
         writer.writerow(["call-2", "2026-06-28 10:00:00.000", "55", "", "ELM", "ST", "", "", "415N", "K", "102"])
+    # Get It Done: graffiti reported in 101, a pothole in 102 (logged, not listed)
+    with open(data / "get_it_done_requests_closed_2026_datasd.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["service_request_id", "date_requested", "service_name", "lat", "lng", "public_description"])
+        writer.writerow(["gid-1", "2026-06-29 08:00:00", "Graffiti - Public", IN_101[0], IN_101[1], "Tag on the wall"])
+        writer.writerow(["gid-2", "2026-06-28 08:00:00", "Pothole", IN_102[0], IN_102[1], "Big hole"])
     store = data / "items.jsonl"
     headline = {"source": "news", "outlet": "Patch", "url": "https://example.test/x", "published": "2026-06-20T15:00:00+00:00", "text": ""}
     store.write_text("".join(json.dumps({**headline, "id": title, "title": title}) + "\n" for title in
@@ -220,6 +226,10 @@ def test_the_unofficial_layers_get_a_file_per_neighborhood(built):
     assert (burglary["what"], burglary["place"], burglary["x"], burglary["y"]) == ("Burglary", "3000 block University Ave", -11715000, 3275000)
     # a noise complaint is logged but not listed
     assert load("dispatch/102.json")["calls"] == [] and load("dispatch/102.json")["logged"] == 1
+    # residents' reports are placed by the neighborhoods' outlines
+    (graffiti,) = load("getitdone/101.json")["reports"]
+    assert (graffiti["what"], graffiti["text"], graffiti["x"], graffiti["y"]) == ("Graffiti", "Tag on the wall", -11715000, 3275000)
+    assert load("getitdone/102.json")["reports"] == [] and load("getitdone/102.json")["logged"] == 1
 
 
 def test_pretty_address():

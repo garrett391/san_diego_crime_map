@@ -12,8 +12,8 @@ Steps, each a function below:
   census.residents  how many people live in each neighborhood (census.py), for per-resident rates
   export          write meta.json, city.json, beats.geojson and one file per neighborhood
 
-The unofficial layers are added last, one file per neighborhood each: chatter/ (chatter.py) and
-dispatch/ (dispatch.py).
+The unofficial layers are added last, one file per neighborhood each: chatter/ (chatter.py),
+dispatch/ (dispatch.py) and getitdone/ (getitdone.py).
 """
 from __future__ import annotations
 
@@ -506,6 +506,8 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
         export_chatter(chatter_store, tmp, hoods)
     from .dispatch import export as export_dispatch
     dispatch = export_dispatch(data_dir, tmp, [h["beat"] for h in hoods])
+    from . import getitdone
+    reports = getitdone.export(data_dir, tmp, [h["beat"] for h in hoods])
 
     shutil.rmtree(out_dir, ignore_errors=True)
     tmp.rename(out_dir)
@@ -531,5 +533,7 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
         print(f"  dispatch: {len(calls):,} of {sum(d['logged'] for d in dispatch.values()):,} police calls in the "
               f"{window['days']} days to {window['through']} were about a possible crime "
               f"({len(window['calls']):,} in {home['name']}); {sum(c['x'] is not None for c in calls):,} placed on the map")
+    if reports:
+        print(getitdone.summary(reports, home_beat, home["name"]))
     print(f"  wrote {out_dir} ({hood_bytes / 1e6:.1f} MB of neighborhood files) in {time.monotonic() - started:.1f}s")
     return meta

@@ -35,7 +35,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "fetch":
         from .fetch import fetch
         results = fetch(years=args.years, force=args.force)
-        return 1 if any(r.startswith("failed") for r in results.values()) else 0
+        failed = [n for n, r in results.items() if r.startswith("failed")]
+        # Get It Done is an extra layer: the build goes on with the last copy, or without it.
+        optional = [n for n in failed if n.startswith("get_it_done_")]
+        if optional:
+            print(f"Some Get It Done downloads failed ({', '.join(optional)}); the build uses what is already on disk.")
+        return 1 if len(failed) > len(optional) else 0
 
     if args.command == "build":
         from .build import build
