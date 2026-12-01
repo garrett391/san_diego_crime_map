@@ -172,7 +172,9 @@ export function createMap(container, { beats, sevColors, chatterColor, onBeat, o
     },
     popup(lngLat, node) {
       popup?.remove();
-      popup = new maplibregl.Popup({ maxWidth: '320px', offset: 10 }).setLngLat(lngLat).setDOMContent(node).addTo(map);
+      // Focus is moved by hand: MapLibre's own would scroll the page to the pop-up, stopping the scroll to the map.
+      popup = new maplibregl.Popup({ maxWidth: '320px', offset: 10, focusAfterOpen: false }).setLngLat(lngLat).setDOMContent(node).addTo(map);
+      popup.getElement().querySelector('button, a')?.focus({ preventScroll: true });
       if (!map.isMoving()) fitPopup();
     },
     closePopup() { popup?.remove(); },

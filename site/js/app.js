@@ -259,6 +259,7 @@ function table(root, head, rows) {
     r.cells.forEach((cell, i) => {
       const classes = [head[i].num && 'num', cell && cell.dim && 'dim', cell && cell.nowrap && 'nowrap'].filter(Boolean);
       const td = el('td', classes.join(' ') || null, null, tr);
+      td.dataset.col = head[i].label;       // a narrow screen lays some tables out as lines, by column
       if (cell instanceof Node) td.appendChild(cell);
       else if (cell && typeof cell === 'object') td.textContent = cell.text;
       else td.textContent = cell;
@@ -303,7 +304,9 @@ function renderHeader() {
   // it publishes them, so when this copy was made tells a reader nothing until the copy is old
   // enough that the city has newer ones. Then its age is said.
   const asof = $('asof');
-  asof.textContent = `SDPD reports approved through ${F.date(S.dayToDate(ctx.today, data.meta.epoch))}`;
+  asof.replaceChildren();
+  el('span', 'asof-who', 'SDPD reports approved ', asof);       // left off on a phone, where the line is short
+  asof.append(`through ${F.date(S.dayToDate(ctx.today, data.meta.epoch))}`);
   const age = data.meta.checked_at ? S.daysSince(data.meta.checked_at) : 0;
   if (age >= STALE_DAYS) el('span', 'stale', ` · downloaded ${age} days ago`, asof);
 }
@@ -984,8 +987,10 @@ function feedReports(li, date, reports) {
     el('span', 'call-time', graffiti.length === 1 ? F.clock(graffiti[0].time) : '', row);
     const what = el('span', null, `Graffiti${graffiti.length > 1 ? ` ×${graffiti.length}` : ''} · `, row);
     graffiti.forEach((r, i) => {
-      if (i) what.append(', ');
-      placeLink(r, what);
+      const one = el('span', 'nowrap', null, what);      // a block and its comma stay on one line
+      placeLink(r, one);
+      if (i < graffiti.length - 1) one.append(',');
+      what.append(' ');
     });
   }
 }
@@ -1049,6 +1054,30 @@ function renderChatter() {
   }
   more.hidden = entries.length <= state.chatterShown;
   more.textContent = `Show more (${F.int(entries.length - state.chatterShown)} left)`;
+}
+
+/** The bar along the bottom of a phone: the page is ten screens long there, and this jumps between its
+ * parts. They are buttons, not links, because the address's # holds the view. */
+function jumpBar() {
+  const buttons = [...document.querySelectorAll('#jump button')];
+  const parts = buttons.map((b) => $(b.dataset.to));
+  buttons.forEach((b, i) => b.addEventListener('click', () => parts[i].scrollIntoView({ behavior: 'smooth', block: 'start' })));
+  let waiting = false;
+  const mark = () => {
+    waiting = false;
+    const line = window.innerHeight * 0.4;          // the part that crosses this line is the one being read
+    let at = 0;
+    parts.forEach((part, i) => { if (part.getBoundingClientRect().top <= line) at = i; });
+    buttons.forEach((b, i) => {
+      b.hidden = parts[i].hidden;                   // no news or calls for this neighborhood: nothing to jump to
+      if (i === at) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    });
+  };
+  const later = () => { if (!waiting) { waiting = true; requestAnimationFrame(mark); } };
+  window.addEventListener('scroll', later, { passive: true });
+  new ResizeObserver(later).observe($('main'));         // the parts move as they fill in
+  mark();
 }
 
 function renderMethod() {
@@ -1251,7 +1280,8 @@ async function start() {
   });
 
   // On a phone the key would cover a third of the map; it starts folded there.
-  if (window.matchMedia('(max-width: 560px)').matches) $('map-key').open = false;
+  if (window.matchMedia('(max-width: 640px)').matches) $('map-key').open = false;
+  jumpBar();
   $('reset').addEventListener('click', () => { state.sev = null; state.cat = null; update(); });
   $('area-clear').addEventListener('click', () => goTo(state.beat));
   $('trend-table-toggle').addEventListener('click', (e) => {

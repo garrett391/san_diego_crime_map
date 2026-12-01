@@ -98,6 +98,7 @@ News, Reddit, archive ─chatter─▶ chatter/items.jsonl ───────
 | `pipeline/config.py` | Home neighborhood, data URLs, the fewest residents a rate needs, chatter settings |
 | `site/js/stats.js` | Every number on the page, as pure functions |
 | `site/js/charts.js`, `map.js`, `app.js` | Hand-drawn SVG charts, the MapLibre map, and the page logic |
+| `site/css/styles.css`, `site/fonts/` | The look of the page. On a phone it is laid out differently: no boxes, the map edge to edge, tables as lines, and a bar along the bottom to jump between parts. Headings and figures are set in Newsreader (SIL Open Font License), served from this folder |
 | `analysis/backtest.py` | The replay behind decision 3 |
 | `tests/` | Python tests, including a full build of a tiny made-up city, and JavaScript tests for the statistics |
 
