@@ -1,7 +1,7 @@
-# Rebuilds the dashboard four times a day and publishes it with GitHub Pages.
+# Rebuilds the dashboard every morning and publishes it with GitHub Pages.
 # One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
-# The city's files change once a morning; the other three runs are for news and Reddit posts, which
-# each run collects and commits back to chatter/items.jsonl, so the store keeps growing between runs.
+# Each run also collects news and Reddit posts and commits them back to chatter/items.jsonl, so the
+# store keeps growing between runs.
 # Reddit turns away cloud servers like this one, so its posts come through the Arctic Shift archive
 # here (see pipeline/chatter.py); a run on your own computer also reads Reddit directly. Pull before
 # pushing a local run: .gitattributes lets the two sets of new lines in items.jsonl merge on their own.
@@ -13,7 +13,6 @@ on:
     branches: [main, master]
   schedule:
     - cron: "30 15 * * *"         # 8:30 am Pacific in summer; the city rewrites its files about 7 am
-    - cron: "30 21,3,9 * * *"     # 2:30 pm, 8:30 pm and 2:30 am: news and Reddit posts
   workflow_dispatch:
 
 permissions:
