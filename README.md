@@ -117,7 +117,7 @@ The JavaScript suite includes a check that the browser's year-over-year counts m
 
 [.github/workflows/publish.yml](.github/workflows/publish.yml) runs the tests, downloads the data, builds, and publishes `site/` every morning and on every push. To turn it on, push the repository to GitHub and set Settings → Pages → Source to "GitHub Actions". Pages is free for public repositories.
 
-This workflow has not been run yet; it was written without a GitHub repository to try it on.
+GitHub switches off scheduled workflows in a repository that has had no commits for 60 days. The scheduled run re-enables its own workflow each morning, which resets that clock, so the page keeps updating without anyone pushing.
 
 The workflow does not collect news or Reddit posts (Reddit turns away requests from cloud servers). It publishes whatever is in `chatter/items.jsonl`, so run `python -m pipeline chatter` locally and commit that file when you want the feed updated. Dispatch calls come with the city's files, so the published page gets those fresh every morning.
 

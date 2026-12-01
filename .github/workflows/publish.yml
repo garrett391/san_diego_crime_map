@@ -48,3 +48,16 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  # GitHub turns off scheduled workflows after 60 days without a commit. Re-enabling the
+  # workflow through the API resets that clock, so the daily rebuild keeps running even
+  # when nobody pushes. Only the scheduled run does this, and only this job gets the permission.
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/publish.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
