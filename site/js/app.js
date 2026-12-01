@@ -878,8 +878,14 @@ function renderChatter() {
     ...stories.map((s) => ({ kind: s.kind, date: s.date, story: s })),
     ...[...days].map(([date, calls]) => ({ kind: 'dispatch', date, calls })),
   ];
-  // Offer only the kinds this neighborhood has, and no choice at all when it has just one.
-  const kinds = CHATTER_KINDS.filter((k) => k.id === 'all' || everything.some((e) => e.kind === k.id));
+  // Offer only the kinds this neighborhood has, and no choice at all when it has just one. A kind
+  // from a source added since (one not in CHATTER_KINDS) is offered under its own name.
+  const present = new Set(everything.map((e) => e.kind));
+  const kinds = [
+    ...CHATTER_KINDS.filter((k) => k.id === 'all' || present.has(k.id)),
+    ...[...present].filter((id) => !CHATTER_KINDS.some((k) => k.id === id))
+      .map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) })),
+  ];
   if (!kinds.some((k) => k.id === state.chatterKind)) state.chatterKind = 'all';
   if (kinds.length > 2) {
     segmented(el('div', 'segmented', null, $('chatter-filter')), kinds, state.chatterKind, (id) => {
@@ -969,7 +975,7 @@ function renderMethod() {
       + 'The range is where 9 in 10 past months actually landed when the same rule was applied to this neighborhood’s own history. It says what “no change” would look like; it does not predict events.', d);
   });
   block('News, Reddit and police dispatch', (d) => {
-    el('p', null, 'Headlines come from Google News and local outlets’ own feeds, and posts from Reddit’s public feeds, kept when they name the neighborhood (or were posted in its own subreddit) and read like a crime or police-activity report. '
+    el('p', null, 'Headlines come from Google News and local outlets’ own feeds, and posts from Reddit (read from its public feeds, or from Arctic Shift, a public archive of Reddit posts), kept when they name the neighborhood (or were posted in its own subreddit) and read like a crime or police-activity report. '
       + 'A story that names a wider area, such as City Heights or Clairemont, is listed under every neighborhood in that area. '
       + 'A simple keyword filter makes these calls, so expect some misses and a few wrong picks, more of them for neighborhoods whose names are also ordinary words or places elsewhere. '
       + 'Posts are unverified, a post is placed on the map only when it names an intersection or block, '

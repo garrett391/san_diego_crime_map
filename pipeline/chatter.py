@@ -4,6 +4,12 @@ Sources (no API keys):
   * Google News RSS search, one search per neighborhood name
   * local outlets' own RSS feeds, config.CHATTER_FEEDS
   * Reddit RSS search over the subreddits in config.CHATTER_SUBREDDITS
+  * the same subreddits through Arctic Shift, a public archive of Reddit posts. Reddit turns away
+    readers on cloud servers such as GitHub's, and the archive does not, so the daily build still
+    gets Reddit posts, an hour or so later than Reddit has them.
+
+Each source is a function that returns items in one shape (see parse_feed); collect() runs them in
+turn, and one that fails costs only its own items. A new source is one more entry in its list.
 
 Police dispatch calls, the third kind of chatter on the dashboard, come from the city's files
 rather than a feed; see dispatch.py.
@@ -42,6 +48,11 @@ NEWS_FULL = 100         # the most headlines Google News returns for one search
 REDDIT_PAGE = 100       # the most posts Reddit returns for one request
 REDDIT_PAGES = 3        # a Reddit search runs out after about 250 posts
 REDDIT_QUERY = 500      # Reddit answers a longer search with nothing at all
+REDDIT_ARCHIVE = "https://arctic-shift.photon-reddit.com/api/posts/search"
+ARCHIVE_PAGE = 100      # the most posts the archive returns for one request
+ARCHIVE_PAGES = 600     # per subreddit and run; r/sandiego has a few hundred pages a year
+ARCHIVE_DAYS = 7        # each run reads at least this far back; overlap with the last run is harmless
+ARCHIVE_CATCH_UP = 90   # and further back to the newest stored Reddit post, but never more than this
 
 NEWS_TERMS = "police OR shooting OR stabbing OR robbery OR burglary OR theft OR stolen OR assault OR arrested OR killed"
 REDDIT_TERMS = ('stolen OR theft OR thief OR robbed OR robbery OR shooting OR shot OR stabbed OR police OR cops '
@@ -315,6 +326,90 @@ def parse_reddit(xml: bytes) -> list[dict]:
             "text": clean_text(node.findtext("a:content", "", ATOM))[:STORED_TEXT],
         })
     return items
+
+
+def parse_archive(body: bytes) -> list[dict]:
+    """One page of Arctic Shift's post search, in the shape parse_reddit gives (and the same ids,
+    so a post read both ways is stored once)."""
+    payload = json.loads(body)
+    if payload.get("error"):
+        raise ValueError(f"the archive says: {payload['error']}")
+    items = []
+    for post in payload.get("data") or []:
+        try:
+            published = datetime.fromtimestamp(int(float(post["created_utc"])), tz=timezone.utc)
+            post_id, subreddit, permalink = post["id"], post["subreddit"], post["permalink"]
+        except (KeyError, TypeError, ValueError):
+            continue
+        text = html.unescape(post.get("selftext") or "")
+        if text.strip() in ("[removed]", "[deleted]"):
+            text = ""
+        items.append({
+            "id": "reddit:t3_" + post_id,
+            "source": "reddit",
+            "outlet": "r/" + subreddit,
+            "title": html.unescape(post.get("title") or "").strip(),
+            "url": "https://www.reddit.com" + permalink,
+            "published": published.isoformat(),
+            "text": re.sub(r"\s+", " ", text).strip()[:STORED_TEXT],
+        })
+    return items
+
+
+# The words a Reddit search asks for, as a pattern: the archive returns every post, and only those a
+# search would have found are kept, so the store holds the same kind of post either way.
+_REDDIT_WORDS = re.compile(r"\b(?:" + "|".join(re.escape(term.strip('"')) for term in REDDIT_TERMS.split(" OR ")) + r")\b",
+                           re.IGNORECASE)
+
+
+def archive_start(store: dict[str, dict], backfill: bool = False, now: datetime | None = None) -> datetime:
+    """Where this run's archive read begins: a week back, or further to close a gap since the newest
+    stored Reddit post (a stretch with no runs), but no more than ARCHIVE_CATCH_UP days. A year with backfill."""
+    now = now or datetime.now(timezone.utc)
+    if backfill:
+        return now - timedelta(days=365)
+    newest = max((datetime.fromisoformat(i["published"]) for i in store.values() if i["source"] == "reddit"), default=None)
+    start = now - timedelta(days=ARCHIVE_DAYS)
+    if newest is not None:
+        start = min(start, newest - timedelta(days=2))
+    return max(start, now - timedelta(days=ARCHIVE_CATCH_UP))
+
+
+def fetch_reddit_archive(hoods: Neighborhoods, since: datetime, log=print) -> list[dict]:
+    """Every post since `since` in each subreddit of config.CHATTER_SUBREDDITS, oldest first, a page
+    at a time. Kept as fetch_reddit keeps them: a crime word in it, and a neighborhood named (or a
+    neighborhood's own subreddit). Three failed requests in a row end the run with what it has."""
+    items: list[dict] = []
+    failed = 0
+    for sub in config.CHATTER_SUBREDDITS:
+        after = int(since.timestamp())
+        found: list[dict] = []
+        for _ in range(ARCHIVE_PAGES):
+            url = REDDIT_ARCHIVE + "?" + urllib.parse.urlencode(
+                {"subreddit": sub, "after": after, "sort": "asc", "limit": ARCHIVE_PAGE})
+            try:
+                page = parse_archive(_get(url)[0])
+            except (urllib.error.URLError, TimeoutError, ValueError) as e:     # JSON errors are ValueErrors
+                failed += 1
+                log(f"    Reddit archive, r/{sub}: stopped ({e})")
+                page = None
+                break
+            finally:
+                time.sleep(0.5)
+            failed = 0
+            found += page
+            if len(page) < ARCHIVE_PAGE:
+                break
+            # the next page starts at the newest post of this one; never stand still
+            after = max(after + 1, max(int(datetime.fromisoformat(i["published"]).timestamp()) for i in page))
+        kept = [i for i in found if _REDDIT_WORDS.search(i["title"] + " " + i["text"]) and hoods.of(i)]
+        if found:
+            log(f"    Reddit archive, r/{sub}: {len(kept)} of {len(found)} posts are about a neighborhood")
+        items += kept
+        if failed >= 3:
+            log("    Reddit archive: stopped after three failed requests in a row")
+            break
+    return list({i["id"]: i for i in items}.values())
 
 
 def _news_search(query: str) -> list[dict]:
@@ -736,15 +831,31 @@ def collect(offline: bool = False, backfill: bool = False,
     before = len(store)
     if not offline:
         places = Neighborhoods(hoods)
-        fetched = fetch_feeds(config.CHATTER_FEEDS, places)
-        fetched += fetch_reddit(places, deep=backfill)
-        news = fetch_news(places, backfill_from=config.FIRST_YEAR if backfill else None)
-        print(f"    Google News: {len(news)} headlines that name a neighborhood")
+        since = archive_start(store, backfill)
+        # (label, fetch). Each runs on its own: one that fails, or a site that turns this computer
+        # away, costs only its own items, and the run still saves what the others found.
+        sources = [
+            ("outlet feeds", lambda: fetch_feeds(config.CHATTER_FEEDS, places)),
+            ("Reddit", lambda: fetch_reddit(places, deep=backfill)),
+            ("Reddit archive", lambda: fetch_reddit_archive(places, since)),
+            ("Google News", lambda: fetch_news(places, backfill_from=config.FIRST_YEAR if backfill else None)),
+        ]
         today = datetime.now(timezone.utc).date().isoformat()
-        for item in fetched + news:
-            item["first_seen"] = store.get(item["id"], {}).get("first_seen", today)
-            store[item["id"]] = item
+        summary = []
+        for label, fetch in sources:
+            try:
+                found = fetch()
+            except Exception as e:  # noqa: BLE001 - any one source is optional
+                print(f"    {label}: failed ({type(e).__name__}: {e})")
+                summary.append(f"{label} failed")
+                continue
+            new = len({i["id"] for i in found} - store.keys())
+            for item in found:
+                item["first_seen"] = store.get(item["id"], {}).get("first_seen", today)
+                store[item["id"]] = item
+            summary.append(f"{label} {len(found)} ({new} new)")
         save_store(store_path, store)
+        print("  chatter sources: " + ", ".join(summary))
     written = export(store_path, out_dir, hoods)
     stories = [s for found in written.values() for s in found]         # one under several neighborhoods counts once
     print(f"  chatter: {len(store)} items stored ({len(store) - before} new), {len({s['id'] for s in stories})} relevant stories "

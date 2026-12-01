@@ -530,3 +530,81 @@ def test_export_writes_a_clean_feed_for_each_neighborhood(tmp_path, places):
     # every neighborhood gets a file, and a story that names none is in no file
     assert written[714]["stories"] == []
     assert not any(key.startswith("_") for feed in written.values() for s in feed["stories"] for key in s)
+
+
+# ---- the Reddit archive (Arctic Shift) ---------------------------------------------------------
+
+def archive_page(posts):
+    return json.dumps({"data": [
+        {"id": pid, "subreddit": sub, "permalink": f"/r/{sub}/comments/{pid}/x/", "created_utc": when,
+         "title": title, "selftext": text} for pid, sub, when, title, text in posts]}).encode()
+
+
+def test_an_archive_post_has_the_shape_and_id_of_one_read_from_reddit():
+    [item] = ch.parse_archive(archive_page([("abc", "sandiego", 1741417920, "Car broken into &amp; robbed", "[removed]")]))
+    assert item == {"id": "reddit:t3_abc", "source": "reddit", "outlet": "r/sandiego", "title": "Car broken into & robbed",
+                    "url": "https://www.reddit.com/r/sandiego/comments/abc/x/", "published": "2025-03-08T07:12:00+00:00",
+                    "text": ""}
+    with pytest.raises(ValueError):
+        ch.parse_archive(b'{"error": "Timeout"}')
+
+
+def test_the_archive_keeps_what_a_reddit_search_would_have_found_and_reads_every_page(monkeypatch, places):
+    monkeypatch.setattr(ch.config, "CHATTER_SUBREDDITS", {"sandiego": None, "northpark": "North Park"})
+    monkeypatch.setattr(ch, "ARCHIVE_PAGE", 2)
+    monkeypatch.setattr(ch.time, "sleep", lambda s: None)
+    asked = []
+
+    def fake_get(url):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        asked.append((q["subreddit"][0], int(q["after"][0])))
+        if q["subreddit"][0] == "northpark":
+            return archive_page([("n1", "northpark", 300, "Bike stolen from my garage", "")]), {}
+        if int(q["after"][0]) < 200:
+            return archive_page([("a", "sandiego", 100, "Stolen bike in North Park", ""),
+                                 ("b", "sandiego", 200, "Best tacos in North Park?", "")]), {}
+        return archive_page([("c", "sandiego", 250, "Police helicopter over Pacific Beach", "")]), {}
+    monkeypatch.setattr(ch, "_get", fake_get)
+    found = ch.fetch_reddit_archive(places, datetime.fromtimestamp(50, tz=timezone.utc), log=lambda line: None)
+    assert asked == [("sandiego", 50), ("sandiego", 200), ("northpark", 50)]   # a full page leads to the next
+    assert sorted(i["id"] for i in found) == ["reddit:t3_a", "reddit:t3_c", "reddit:t3_n1"]  # no crime word: no tacos
+
+
+def test_an_archive_that_is_down_gives_up_after_three_failures(monkeypatch, places):
+    monkeypatch.setattr(ch.config, "CHATTER_SUBREDDITS", {f"s{n}": None for n in range(5)})
+    monkeypatch.setattr(ch.time, "sleep", lambda s: None)
+    calls = []
+
+    def down(url):
+        calls.append(url)
+        raise urllib.error.URLError("refused")
+    monkeypatch.setattr(ch, "_get", down)
+    assert ch.fetch_reddit_archive(places, datetime(2026, 1, 1, tzinfo=timezone.utc), log=lambda line: None) == []
+    assert len(calls) == 3
+
+
+def test_the_archive_read_closes_a_gap_since_the_newest_stored_post_within_limits():
+    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    stored = lambda iso: {"x": {"source": "reddit", "published": iso}, "y": {"source": "news", "published": "2026-11-30T00:00:00+00:00"}}
+    assert ch.archive_start({}, now=now) == datetime(2026, 11, 24, tzinfo=timezone.utc)
+    assert ch.archive_start(stored("2026-11-30T00:00:00+00:00"), now=now) == datetime(2026, 11, 24, tzinfo=timezone.utc)
+    assert ch.archive_start(stored("2026-10-06T00:00:00+00:00"), now=now) == datetime(2026, 10, 4, tzinfo=timezone.utc)
+    assert ch.archive_start(stored("2025-01-01T00:00:00+00:00"), now=now) == datetime(2026, 9, 2, tzinfo=timezone.utc)
+
+
+def test_one_source_failing_does_not_cost_the_others(monkeypatch, tmp_path, capsys):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "meta.json").write_text(json.dumps({"hoods": HOODS}))
+    post = {"id": "reddit:t3_z", "source": "reddit", "outlet": "r/northpark", "title": "Car stolen on Utah St",
+            "url": "u", "published": "2026-11-30T00:00:00+00:00", "text": ""}
+
+    def blocked(*args, **kwargs):
+        raise RuntimeError("blocked")
+    monkeypatch.setattr(ch, "fetch_feeds", lambda feeds, places: [])
+    monkeypatch.setattr(ch, "fetch_reddit", blocked)
+    monkeypatch.setattr(ch, "fetch_reddit_archive", lambda places, since: [post])
+    monkeypatch.setattr(ch, "fetch_news", blocked)
+    ch.collect(store_path=tmp_path / "items.jsonl", out_dir=tmp_path / "out")
+    assert list(ch.load_store(tmp_path / "items.jsonl")) == ["reddit:t3_z"]
+    out = capsys.readouterr().out
+    assert "Reddit failed" in out and "Reddit archive 1 (1 new)" in out and "Google News failed" in out

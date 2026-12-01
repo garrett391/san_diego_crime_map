@@ -1,7 +1,10 @@
-# Rebuilds the dashboard from the city's data every morning and publishes it with GitHub Pages.
+# Rebuilds the dashboard four times a day and publishes it with GitHub Pages.
 # One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
-# News and Reddit items come from chatter/items.jsonl as committed; this job does not fetch them
-# (Reddit turns away requests from cloud servers), so refresh those locally and commit the file.
+# The city's files change once a morning; the other three runs are for news and Reddit posts, which
+# each run collects and commits back to chatter/items.jsonl, so the store keeps growing between runs.
+# Reddit turns away cloud servers like this one, so its posts come through the Arctic Shift archive
+# here (see pipeline/chatter.py); a run on your own computer also reads Reddit directly. Pull before
+# pushing a local run: .gitattributes lets the two sets of new lines in items.jsonl merge on their own.
 # Police dispatch calls are one of the city's files, so `fetch` brings those in fresh on every run.
 name: Publish dashboard
 
@@ -9,7 +12,8 @@ on:
   push:
     branches: [main, master]
   schedule:
-    - cron: "30 15 * * *"   # 8:30 am Pacific in summer; the city rewrites its files about 7 am
+    - cron: "30 15 * * *"         # 8:30 am Pacific in summer; the city rewrites its files about 7 am
+    - cron: "30 21,3,9 * * *"     # 2:30 pm, 8:30 pm and 2:30 am: news and Reddit posts
   workflow_dispatch:
 
 permissions:
@@ -24,6 +28,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write     # to commit the news and Reddit posts it collects
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -33,8 +39,35 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
       - run: node --test tests/js/stats.test.mjs
+      # The last run's downloads, so files the city has not rewritten since are not fetched again
+      # (fetch compares them with what the portal offers before downloading).
+      - uses: actions/cache@v4
+        with:
+          path: data
+          key: sdpd-data-${{ github.run_id }}
+          restore-keys: sdpd-data-
       - run: python -m pipeline fetch
       - run: python -m pipeline build
+      # Optional: a failure here leaves the stored items on the page, as the build already put them.
+      - name: Collect news and Reddit posts
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          python -m pipeline chatter | tee chatter.log
+          grep -E "chatter( sources)?:" chatter.log | sed -E 's/^ +/::notice title=Chatter::/'
+      - name: Commit what was collected
+        if: github.ref_name == github.event.repository.default_branch
+        run: |
+          git diff --quiet -- chatter/items.jsonl && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add chatter/items.jsonl
+          git commit -q -m "Chatter collected $(date -u '+%Y-%m-%d %H:%M') UTC"
+          for attempt in 1 2 3; do
+            git pull -q --rebase origin "$GITHUB_REF_NAME" && git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
+            sleep $((attempt * 5))
+          done
+          exit 1
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

@@ -1,0 +1,3 @@
+# Local runs and the scheduled build both append to the chatter store. Keep both sides' lines
+# when they meet: pipeline/chatter.py reads one item per id and sorts the file on its next save.
+chatter/items.jsonl merge=union
