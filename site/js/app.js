@@ -25,6 +25,8 @@ const TAGS = {
   violence: 'Violence', vehicle: 'Vehicle', burglary: 'Burglary', theft: 'Theft', harassment: 'Harassment',
   police: 'Police activity', vandalism: 'Vandalism', traffic: 'Traffic', court: 'Court',
 };
+// Latest reports listed at first, and how many more each "Show more" adds.
+const LATEST_STEP = 15;
 const CHATTER_KINDS = [
   { id: 'all', label: 'All' }, { id: 'news', label: 'News' }, { id: 'reddit', label: 'Reddit' }, { id: 'dispatch', label: 'Dispatch' },
 ];
@@ -41,7 +43,7 @@ function el(tag, className, text, parent) {
 
 // near: { x, y, r } when the page is narrowed to the area around one block: the block's point (as in
 // hood.places) and the id of one of RADII. It is replaced, never changed in place.
-const state = { beat: null, near: null, range: '365', sev: null, cat: null, mode: 'dots', chatterKind: 'all', chatterShown: 12 };
+const state = { beat: null, near: null, range: '365', sev: null, cat: null, mode: 'dots', chatterKind: 'all', chatterShown: 12, latestShown: LATEST_STEP };
 const data = { meta: null, city: null, beats: null, hoods: new Map(), feeds: new Map() };
 let ctx = null;
 let map = null;
@@ -717,9 +719,17 @@ function renderExplore(hood, mask) {
       }));
   }
 
-  // latest reports
-  const latest = S.records(hood, mask, range.after, range.through, { limit: 15 });
+  renderLatest();
+}
+
+/** The newest reports in the period, a page at a time; "Show more" redraws only this list. */
+function renderLatest() {
+  const { hood, mask, range } = current;
+  const latest = S.records(hood, mask, range.after, range.through, { limit: state.latestShown + 1 });
+  const more = latest.length > state.latestShown;      // one extra was asked for to know whether there are more
+  if (more) latest.pop();
   $('latest-sub').textContent = latest.length ? 'Date the offense happened, not when it was reported' : '';
+  $('latest-more').hidden = !more;
   if (!latest.length) {
     $('latest').replaceChildren();
     el('p', 'empty', 'Nothing in this period matches the filters.', $('latest'));
@@ -981,6 +991,23 @@ function renderCallsNote() {
     + 'Calls are never added to the counts on this page, and their place on the map is the block or intersection, not the address.';
 }
 
+/** The address bar already holds the whole view; put it on the clipboard and say so for a moment. */
+let shareTimer = null;
+async function copyLink(button) {
+  const say = (text) => {
+    button.textContent = text;
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(() => { button.textContent = 'Copy link'; }, 2000);
+  };
+  try {
+    await navigator.clipboard.writeText(location.href);
+    say('Link copied');
+  } catch {
+    // no clipboard (an old browser, or a page not served over https): let the reader copy it by hand
+    window.prompt('Copy this link:', location.href);
+  }
+}
+
 // ---- main loop -----------------------------------------------------------------------------------
 
 async function update() {
@@ -991,9 +1018,25 @@ async function update() {
   writeHash();
   const { beat, near } = state;
   const beatChanged = current.beat !== beat;
-  const [neighborhood, feed, area] = await Promise.all([loadHood(beat), loadFeed(beat), near ? loadArea(near) : null]);
-  const feeds = area ? await Promise.all(area.beats.map(loadFeed)) : [feed];
+  let neighborhood;
+  let feed;
+  let area;
+  let feeds;
+  try {
+    [neighborhood, feed, area] = await Promise.all([loadHood(beat), loadFeed(beat), near ? loadArea(near) : null]);
+    feeds = area ? await Promise.all(area.beats.map(loadFeed)) : [feed];
+  } catch (err) {
+    if (beat !== state.beat || near !== state.near) return;
+    // Nothing is cached for what failed, so trying again fetches it afresh. What is on screen stays.
+    console.error(err);
+    $('load-error-text').textContent = `Could not load ${near ? 'the area around that block' : hoodInfo.get(beat).name}. Check the connection.`;
+    $('load-error').hidden = false;
+    main.setAttribute('aria-busy', 'false');
+    return;
+  }
   if (beat !== state.beat || near !== state.near) return;      // a newer selection overtook this one
+  $('load-error').hidden = true;
+  state.latestShown = LATEST_STEP;
   const hood = area ? area.hood : neighborhood;
   const view = area ? area.key : String(beat);                  // what the map is framed on
   const viewChanged = current.view !== view;
@@ -1056,6 +1099,12 @@ async function start() {
     e.currentTarget.textContent = box.hidden ? 'Show as table' : 'Hide table';
   });
   $('chatter-more').addEventListener('click', () => { state.chatterShown += 12; renderChatter(); });
+  $('latest-more').addEventListener('click', () => { state.latestShown += LATEST_STEP; renderLatest(); });
+  $('load-retry').addEventListener('click', () => update());
+  $('share').addEventListener('click', () => copyLink($('share')));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented) map?.closePopup();
+  });
   window.addEventListener('hashchange', () => { readHash(); update(); });
   await update();
 }

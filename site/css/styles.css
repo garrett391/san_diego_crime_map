@@ -88,6 +88,8 @@ button, select { font: inherit; color: inherit; }
 main { padding-top: 16px; padding-bottom: 48px; display: grid; gap: var(--gap); }
 main[aria-busy="true"] > section { opacity: 0.55; transition: opacity 0.15s; }
 .boot { color: var(--text-2); padding: 40px 0; }
+.load-error { color: var(--text); background: var(--surface); border: 1px solid var(--bad); border-radius: 8px; padding: 10px 14px; }
+.load-error .link { margin-left: 8px; }
 
 /* ---- filters ---- */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; }
@@ -109,6 +111,8 @@ main[aria-busy="true"] > section { opacity: 0.55; transition: opacity 0.15s; }
 .swatch.round { border-radius: 50%; }
 .link { background: none; border: 0; padding: 0; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-size: 13px; }
 .link:hover { color: var(--text); }
+.filters .share { margin-left: auto; }
+.link.more { margin-top: 10px; }
 
 /* ---- cards ---- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; min-width: 0; }

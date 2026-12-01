@@ -29,6 +29,10 @@
 
   <main class="wrap" id="main" aria-busy="true">
     <p class="boot" id="boot">Loading…</p>
+    <p class="load-error" id="load-error" role="alert" hidden>
+      <span id="load-error-text"></span>
+      <button class="link" id="load-retry" type="button">Try again</button>
+    </p>
 
     <section class="filters" aria-label="Filters" hidden>
       <div class="filter-group">
@@ -40,6 +44,7 @@
         <div class="chips" id="cat-chips" role="group" aria-label="Offense type"></div>
       </div>
       <button class="link" id="reset" type="button" hidden>Reset filters</button>
+      <button class="link share" id="share" type="button" title="Copy a link to exactly this view: neighborhood, area, period and filters">Copy link</button>
     </section>
 
     <section class="summary" aria-labelledby="summary-h" hidden>
@@ -92,6 +97,7 @@
           <div class="card">
             <header class="card-head"><h3>Latest reports</h3><span class="sub" id="latest-sub"></span></header>
             <div class="table-scroll" id="latest"></div>
+            <button class="link more" id="latest-more" type="button" hidden>Show more</button>
           </div>
         </div>
         <div class="col">
