@@ -12,6 +12,7 @@ Steps, each a function below:
   load_times      the time of day of each offense, from data/offense_times.csv (times.py), when there is one
   census.residents  how many people live in each neighborhood (census.py), for per-resident rates
   export          write meta.json, city.json, beats.geojson and one file per neighborhood
+  streets.export  every block and intersection in the records, for the address search (streets.py)
 
 The unofficial layers are added last, one file per neighborhood each: chatter/ (chatter.py),
 dispatch/ (dispatch.py) and getitdone/ (getitdone.py).
@@ -312,8 +313,8 @@ _ORDINAL = re.compile(r"^0*(\d+)(ST|ND|RD|TH)$", re.IGNORECASE)
 _BLOCK = re.compile(r"^(\d+) (.+)$")
 
 
-def pretty_address(raw: str) -> str:
-    """'3000 UNIVERSITY AVE' -> '3000 block University Ave'; intersections keep their '&'."""
+def pretty_words(raw: str) -> str:
+    """'05TH AVE' -> '5th Ave', 'UNIVERSITY AVE' -> 'University Ave'."""
     words = []
     for word in raw.split():
         if m := _ORDINAL.match(word):
@@ -322,7 +323,12 @@ def pretty_address(raw: str) -> str:
             words.append(word.upper())
         else:
             words.append(word.capitalize())
-    text = " ".join(words)
+    return " ".join(words)
+
+
+def pretty_address(raw: str) -> str:
+    """'3000 UNIVERSITY AVE' -> '3000 block University Ave'; intersections keep their '&'."""
+    text = pretty_words(raw)
     if "&" not in text and (m := _BLOCK.match(text)):
         return f"{m.group(1)} block {m.group(2)}"
     return text
@@ -509,6 +515,9 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
                          "cat": categories.CATEGORY_IDS.index(cat), "sev": categories.SEVERITY_IDS.index(sev)})
 
     hood_bytes = export_hoods(con, tmp, [h["beat"] for h in hoods], offense_index)
+    from . import streets
+    gazetteer = streets.export(con, tmp)
+    qa["address_search"] = {k: gazetteer[k] for k in ("streets", "blocks", "corners")}
     _write(tmp / "city.json", {**city_monthly(con, through), "compare": comparison_table(con, through)})
 
     first_day = con.execute("SELECT min(occurred) FROM final").fetchone()[0]
@@ -524,6 +533,7 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
         "settle_days": SETTLE_DAYS,
         "year_days": YEAR,
         "has_times": qa["timed_pct"] > 0,          # hood files' tod: whether any offense has a time of day
+        "has_streets": gazetteer["blocks"] > 0,    # streets.json, for the address search
         "census_year": config.CENSUS_YEAR,
         "min_residents": config.MIN_RESIDENTS,
         "city_residents": sum(r["residents"] for r in residents.values()) if residents else None,
@@ -559,6 +569,8 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
     else:
         print(f"  note: no times of day, because data/{times.TIMES_FILE} is missing. Run:  python -m pipeline fetch")
     print(f"  {home['name']}: {home['n']:,} offenses since {first_day}")
+    print(f"  address search: {gazetteer['blocks']:,} blocks on {gazetteer['streets']:,} streets, and "
+          f"{gazetteer['corners']:,} intersections ({gazetteer['bytes'] / 1e3:,.0f} KB)")
     if residents:
         print(f"  residents: {meta['city_residents']:,} ({config.CENSUS_YEAR} Census, less {qa['census_left_out']:,} in barracks, "
               f"jails and dorms); {home['residents']:,} in {home['name']}; {sum(not h['rated'] for h in hoods)} neighborhoods "

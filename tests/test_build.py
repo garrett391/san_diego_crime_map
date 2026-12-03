@@ -256,6 +256,14 @@ def test_the_unofficial_layers_get_a_file_per_neighborhood(built):
     assert load("getitdone/102.json")["reports"] == [] and load("getitdone/102.json")["logged"] == 1
 
 
+def test_the_address_search_knows_every_block_with_a_sure_point(built):
+    # Paperwork places a block as well as an offense does; a shaky geocode, a record with no point
+    # and one outside the city place nothing (streets.py).
+    assert built["load"]("streets.json") == {
+        "x0": -11715000, "y0": 3275000, "names": ["University Ave"], "blocks": [[30, 0, 0]], "corners": []}
+    assert built["meta"]["has_streets"] is True
+
+
 def test_pretty_address():
     assert b.pretty_address("3000 UNIVERSITY AVE") == "3000 block University Ave"
     assert b.pretty_address("700 05TH AVE") == "700 block 5th Ave"

@@ -19,6 +19,20 @@
         <label class="visually-hidden" for="hood-select">Neighborhood</label>
         <select id="hood-select" aria-label="Neighborhood"></select>
       </div>
+      <button class="find-open" id="find-open" type="button" aria-label="Find an address or intersection" aria-controls="find" aria-expanded="false" hidden>
+        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <div class="find" id="find" role="search" hidden>
+        <label class="visually-hidden" for="find-input">Find an address or intersection</label>
+        <input id="find-input" type="search" placeholder="Address or intersection" autocomplete="off" autocapitalize="off" spellcheck="false"
+               enterkeyhint="go" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="find-list" aria-describedby="find-hint"
+               title="An address (4321 Dawes St) or two streets (30th and University). Press / to come here.">
+        <div class="find-pop" id="find-pop" hidden>
+          <ul class="find-list" id="find-list" role="listbox" aria-label="Places found"></ul>
+          <p class="find-hint" id="find-hint" aria-live="polite"></p>
+        </div>
+        <button class="link find-cancel" id="find-cancel" type="button">Cancel</button>
+      </div>
       <div class="area" id="area" hidden>
         <span class="filter-label">Within</span>
         <div class="segmented" id="radius" role="group" aria-label="Distance"></div>

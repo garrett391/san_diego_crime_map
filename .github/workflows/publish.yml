@@ -39,7 +39,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
-      - run: node --test tests/js/stats.test.mjs
+      - run: node --test tests/js/stats.test.mjs tests/js/search.test.mjs
       # The last run's downloads, so files the city has not rewritten since are not fetched again
       # (fetch compares them with what the portal offers before downloading).
       - uses: actions/cache@v4

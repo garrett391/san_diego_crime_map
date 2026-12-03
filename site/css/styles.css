@@ -9,6 +9,7 @@
   color-scheme: dark;
   --page: #0e0e0d;
   --surface: #1a1a19;
+  --raised: #262624;       /* what floats over the page: tooltips, pop-ups, the search's list */
   --text: #f4f2ea;         /* warm white: the page reads as ink on a night edition, not a console */
   --text-2: #c3c2b7;
   --muted: #898781;
@@ -92,6 +93,33 @@ button, select { font: inherit; color: inherit; }
   background: transparent; color: var(--text-2); font-size: 12px; line-height: 1; cursor: pointer;
 }
 .area-clear:hover { background: var(--wash); color: var(--text); }
+/* the address search: a field in the top bar, what it finds in a list under it */
+.find { position: relative; flex: 0 1 290px; min-width: 170px; }
+.top-row:has(.area:not([hidden])) .find { flex-basis: 220px; }
+.find input {
+  width: 100%; height: 36px; padding: 0 10px 0 33px;
+  -webkit-appearance: none; appearance: none;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20'%3E%3Ccircle cx='8.5' cy='8.5' r='6' fill='none' stroke='%23898781' stroke-width='1.8'/%3E%3Cpath d='M13 13l5 5' stroke='%23898781' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 11px center;
+  border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text); font: inherit;
+}
+.find input::placeholder { color: var(--muted); opacity: 1; }
+.find-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
+  width: max(100%, 390px); max-width: calc(100vw - 32px); max-height: min(70vh, 520px); overflow-y: auto;
+  background: var(--raised); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+.find-list:empty { display: none; }
+.find-list { padding: 4px; }
+.find-list li { display: grid; gap: 1px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.find-list li[aria-selected="true"] { background: rgba(255, 255, 255, 0.08); }
+.find-name { color: var(--text); }
+.find-sub { color: var(--muted); font-size: 12px; }
+.find-hint { color: var(--text-2); font-size: 12.5px; line-height: 1.45; padding: 9px 14px 11px; }
+.find-list:not(:empty) + .find-hint { border-top: 1px solid var(--border); }
+.find-hint:empty { display: none; }
+.find-cancel, .find-open { display: none; }
 
 main { padding-top: 16px; padding-bottom: 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
 main[aria-busy="true"] > section { opacity: 0.55; transition: opacity 0.15s; }
@@ -188,7 +216,7 @@ figcaption { margin-top: 8px; }
 
 .tip {
   position: fixed; z-index: 50; pointer-events: none;
-  background: #262624; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--raised); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px; font-size: 12px; min-width: 150px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
@@ -257,11 +285,11 @@ tr.clickable:hover td { background: var(--wash); }
 .layer-n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .pop-quote { font-style: italic; }
 .maplibregl-popup { z-index: 3; }      /* over the legend, which a pop-up near the bottom edge reaches */
-.maplibregl-popup-content { background: #262624; color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font: inherit; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
-.maplibregl-popup-anchor-top .maplibregl-popup-tip, .maplibregl-popup-anchor-top-left .maplibregl-popup-tip, .maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: #262624; }
-.maplibregl-popup-anchor-bottom .maplibregl-popup-tip, .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip, .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: #262624; }
-.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: #262624; }
-.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: #262624; }
+.maplibregl-popup-content { background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font: inherit; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.maplibregl-popup-anchor-top .maplibregl-popup-tip, .maplibregl-popup-anchor-top-left .maplibregl-popup-tip, .maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: var(--raised); }
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip, .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip, .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: var(--raised); }
+.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--raised); }
+.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--raised); }
 .maplibregl-popup-close-button { color: var(--text-2); font-size: 18px; padding: 2px 8px; }
 .pop-title { font-weight: 600; padding-right: 18px; }
 .pop-sub { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
@@ -323,11 +351,36 @@ tr.clickable:hover td { background: var(--wash); }
   .brand-kicker, .asof { height: 30px; line-height: 30px; font-size: 11px; }
   .asof { order: 1; flex: 1; min-width: 0; margin-left: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .asof-who { display: none; }
+  /* a break after the title line: the neighborhood, and the button that opens the search, start the next */
+  .top-row::after { content: ""; order: 1; flex: 1 0 100%; }
   #hood-select {
-    order: 2; flex: 1 0 100%; max-width: none; height: 48px; padding: 0 28px 0 0;
+    order: 2; flex: 1 1 0; min-width: 0; max-width: none; height: 48px; padding: 0 28px 0 0;
     background-color: transparent; background-position: right 2px center; border: 0; border-radius: 0;
     font-size: 24px; text-overflow: ellipsis;
   }
+  .find-open {
+    order: 2; display: grid; place-items: center; flex: none; width: 44px; height: 48px; margin-right: -10px;
+    padding: 0; border: 0; background: none; color: var(--text-2); cursor: pointer;
+  }
+  /* the search, opened: the field takes the neighborhood's line, its list the screen below */
+  .find { order: 2; display: flex; align-items: center; gap: 12px; height: 48px; }
+  .find, .top-row:has(.area:not([hidden])) .find { flex: 1 0 100%; }
+  .top:not(.finding) .find, .top.finding #hood-select, .top.finding .find-open, .top.finding .area { display: none; }
+  .find input { flex: 1; height: 40px; font-size: 16px; }     /* 16px: a phone zooms in on anything smaller */
+  .find-cancel { display: block; flex: none; }
+  /* the top bar's blur makes it the frame a fixed box is placed in: the list hangs from its bottom edge
+     down to the screen's, or the keyboard's, which app.js measures (--find-room) */
+  .find-pop {
+    position: fixed; top: 100%; left: 0; right: 0; width: auto; max-width: none;
+    height: var(--find-room, calc(100dvh - 80px)); max-height: none; overscroll-behavior: contain;
+    border: 0; border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; background: var(--page);
+  }
+  body:has(.top.finding) .jump { display: none; }
+  .find-list { padding: 4px 8px; }
+  .find-list li { padding: 11px 8px; border-bottom: 1px solid var(--grid); border-radius: 0; }
+  .find-name { font-size: 16px; }
+  .find-sub { font-size: 13px; }
+  .find-hint { padding: 12px 16px; font-size: 14px; }
   .area { order: 3; flex: 1 0 100%; max-width: 100%; padding-bottom: 10px; }
   .area .filter-label { display: none; }
   .area .segmented button { min-height: 36px; }

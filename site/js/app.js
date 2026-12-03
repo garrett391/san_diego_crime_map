@@ -5,6 +5,7 @@ import * as S from './stats.js';
 import * as F from './format.js';
 import { trendChart, indexChart, weekChart, HEAT, hideTip } from './charts.js';
 import { createMap } from './map.js';
+import * as Q from './search.js';
 
 const SEV_COLORS = ['#b7d3f6', '#5598e7', '#1c5cab'];     // high, medium, low: --sev-* in styles.css
 const SEV_VARS = ['var(--sev-high)', 'var(--sev-medium)', 'var(--sev-low)'];
@@ -43,6 +44,7 @@ const LAYERS = [
 ];
 
 const $ = (id) => document.getElementById(id);
+const PHONE = window.matchMedia('(max-width: 640px)');      // the phone layout in styles.css
 
 function el(tag, className, text, parent) {
   const node = document.createElement(tag);
@@ -52,8 +54,9 @@ function el(tag, className, text, parent) {
   return node;
 }
 
-// near: { x, y, r } when the page is narrowed to the area around one block: the block's point (as in
-// hood.places) and the id of one of RADII. It is replaced, never changed in place.
+// near: { x, y, r, n } when the page is narrowed to the area around one block: the block's point (as in
+// hood.places), the id of one of RADII and, when the address search found it, the name it found it by
+// (see loadArea). It is replaced, never changed in place.
 const state = {
   beat: null, near: null, range: '365', sev: null, cat: null, mode: 'dots', hidden: new Set(),
   chatterKind: 'all', chatterShown: 12, latestShown: LATEST_STEP,
@@ -94,13 +97,25 @@ async function loadFeed(beat) {
   return data.feeds.get(beat);
 }
 
+// Every block and intersection in the records, for the address search (search.js). About 210 KB, so
+// it is fetched the first time the search is used, or when a link names a place it has to confirm.
+let streets = null;
+
+function loadStreets() {
+  if (!streets) {
+    streets = json('data/streets.json').then(Q.loadIndex);
+    streets.catch(() => { streets = null; });       // a failed load is tried afresh the next time
+  }
+  return streets;
+}
+
 // The page narrowed to the area around one block: every record within a distance of the block's
 // point, from each neighborhood the circle reaches, in the shape of a hood (S.within), so the rest
 // of the page reads it as it reads a neighborhood. Only the newest area is kept.
 let lastArea = null;
 
 async function loadArea(near) {
-  const key = `${near.x}.${near.y}.${near.r}`;
+  const key = `${near.x}.${near.y}.${near.r}.${near.n || ''}`;
   if (lastArea && lastArea.key === key) return lastArea;
   const radius = RADII.find((r) => r.id === near.r);
   const metres = radius.miles * METRES_PER_MILE;
@@ -112,11 +127,17 @@ async function loadArea(near) {
   const beats = data.meta.hoods
     .filter((h) => h.bbox[0] <= bbox[2] && h.bbox[2] >= bbox[0] && h.bbox[1] <= bbox[3] && h.bbox[3] >= bbox[1])
     .map((h) => h.beat);
-  const hood = S.within(await Promise.all(beats.map(loadHood)), near.x, near.y, metres);
+  // A name in the link is shown only if the address search finds this very point by it, so a link
+  // cannot put one place's name on another. Otherwise the block's own name, if the point is a block's.
+  const named = near.n && data.meta.has_streets
+    ? loadStreets().then((index) => Q.confirms(index, near.n, near.x, near.y), () => false)
+    : false;
+  const [hoods, confirmed] = await Promise.all([Promise.all(beats.map(loadHood)), named]);
+  const hood = S.within(hoods, near.x, near.y, metres);
   const centre = hood.places.find((p) => p[1] === near.x && p[2] === near.y);
   lastArea = {
     key, x: near.x, y: near.y, radius, metres, ring, bbox, beats, hood,
-    label: (centre && centre[0]) || 'this spot',
+    label: confirmed ? near.n : (centre && centre[0]) || 'this spot',
     sq_mi: Math.PI * radius.miles ** 2,
   };
   return lastArea;
@@ -142,7 +163,8 @@ function readHash() {
   const beat = Number(p.get('b'));
   state.beat = hoodInfo.has(beat) ? beat : data.meta.home_beat;
   const a = /^(-?\d+)\.(-?\d+)\.(\d+)$/.exec(p.get('a') || '');      // x.y.radius
-  state.near = a && RADII.some((r) => r.id === a[3]) ? { x: Number(a[1]), y: Number(a[2]), r: a[3] } : null;
+  const n = (p.get('n') || '').trim().slice(0, 120);                  // what the search found it by
+  state.near = a && RADII.some((r) => r.id === a[3]) ? { x: Number(a[1]), y: Number(a[2]), r: a[3], ...(n && { n }) } : null;
   state.range = RANGES.some((r) => r.id === p.get('r')) ? p.get('r') : '365';
   state.sev = parseSet(p.get('s'), ctx.nSev);
   state.cat = parseSet(p.get('c'), ctx.nCat);
@@ -156,6 +178,7 @@ function writeHash() {
   // An area is read against its own neighborhood, so that one is always named, opening one or not.
   if (state.beat !== data.meta.home_beat || state.near) p.set('b', state.beat);
   if (state.near) p.set('a', [state.near.x, state.near.y, state.near.r].join('.'));
+  if (state.near && state.near.n) p.set('n', state.near.n);
   if (state.range !== '365') p.set('r', state.range);
   if (state.sev) p.set('s', [...state.sev].sort().join('.'));
   if (state.cat) p.set('c', [...state.cat].sort().join('.'));
@@ -1227,12 +1250,23 @@ function renderMethod() {
     });
   }
   block('The area around one block', (d) => {
-    el('p', null, 'A block’s pop-up on the map can narrow the whole page to a quarter or half mile around that block, across neighborhood lines. '
+    el('p', null, 'A block’s pop-up on the map, or the search at the top of the page, can narrow the whole page to a quarter or half mile around one block, across neighborhood lines. '
       + 'A report counts when the point of its block falls inside the circle, so the edge is only as exact as a block. '
       + `The ${(100 - qa.mapped_pct).toFixed(1)}% of offenses with no usable address cannot be placed and are left out, so an area’s counts run slightly low beside a neighborhood’s. `
       + 'Nobody has counted the residents of such an area. In place of a rate per resident, its count is set beside what the neighborhood’s own count comes to for an area that size.', d);
     el('p', null, 'The unverified posts and police calls on the map are then the ones inside the circle. The list under “What people are saying” stays the whole neighborhood’s.', d);
   });
+  if (meta.has_streets) {
+    block('Finding an address', (d) => {
+      const found = qa.address_search;
+      el('p', null, 'No geocoding service is behind the search. It looks an address up among the blocks and intersections in SDPD’s own records'
+        + (found ? `, ${F.int(found.blocks)} blocks on ${F.int(found.streets)} streets and ${F.int(found.corners)} intersections, ` : ' ')
+        + 'each where the city’s geocoder put the reports made there. Most addresses in the city are on a block with a report since 2020.', d);
+      el('p', null, 'A house number is rounded down to its hundred-block, which is all the records give. The number itself goes nowhere, not even into the page’s link. '
+        + 'A block with no report on record is placed between the nearest blocks on record either side of it, and two streets that no report names together '
+        + 'meet halfway between their nearest blocks. Either is marked as placed that way. A street with no report at all cannot be found; try two streets that meet nearby.', d);
+    });
+  }
   if (meta.city_residents !== null) {
     block('Rates per 1,000 residents', (d) => {
       el('p', null, `Residents are the ${meta.census_year} Census count: ${F.int(meta.city_residents)} people across the city. The census counts by block, and a block belongs to the neighborhood its centre falls in. `
@@ -1295,6 +1329,206 @@ async function copyLink(button) {
     // no clipboard (an old browser, or a page not served over https): let the reader copy it by hand
     window.prompt('Copy this link:', location.href);
   }
+}
+
+// ---- the address search -------------------------------------------------------------------------
+// A field in the top bar (behind a button on a phone). What is typed is looked up in the street index
+// (search.js); choosing a block or a corner narrows the page to the area around it, as a block's
+// pop-up does, and choosing a neighborhood opens it.
+
+const finder = { results: [], hint: null, status: '', active: -1 };
+
+/** The neighborhood a point is in: by the outlines, or, for one just outside them all, the nearest middle. */
+function hoodAt(x, y) {
+  const beat = Q.beatAt(data.beats, x, y);
+  if (hoodInfo.has(beat)) return beat;
+  let best = null;
+  for (const h of data.meta.hoods) {
+    const d = S.distance(x, y, h.center[0] * 1e5, h.center[1] * 1e5);
+    if (!best || d < best.d) best = { d, beat: h.beat };
+  }
+  return best.beat;
+}
+
+/** The second line of a result: where it is, and how it was placed when it is not on record. */
+function findWhere(r, index) {
+  if (r.kind === 'hood') return 'Neighborhood';
+  if (r.kind === 'street') {
+    const { blocks } = index.streets[r.street];
+    if (!blocks.length) return 'Street';
+    const [a, b] = [blocks[0], blocks[blocks.length - 1]].map((k) => hoodInfo.get(hoodAt(k.x, k.y)).name);
+    return a === b ? `Street in ${a}` : `Street, ${a} to ${b}`;
+  }
+  const where = hoodInfo.get(hoodAt(r.x, r.y)).name;
+  if (r.how === 'between') return `${where} · placed between the ${r.near[0] * 100} and ${r.near[1] * 100} blocks, which are on record`;
+  if (r.how === 'next') return `${where} · placed next to the ${r.near[0] * 100} block, which is on record`;
+  if (r.how === 'closest') return `${where} · placed where the two streets come closest`;
+  return where;
+}
+
+function findHint(h) {
+  if (!h) return '';
+  if (h.kind === 'start') return 'An address (4321 Dawes St), two streets that meet (30th and University) or a neighborhood.';
+  if (h.kind === 'no-street') return 'No street by that name in SDPD’s records. Try another spelling, or two streets that meet, like 30th and University.';
+  if (h.kind === 'no-block') {
+    return `No ${h.hundreds * 100} block of ${h.street} in the records, or near one that is. Its blocks on record run from ${h.first * 100} to ${h.last * 100}.`;
+  }
+  if (h.kind === 'no-corner') return `The records have no corner of ${h.a} and “${h.b}”, and the two do not come near each other.`;
+  if (h.kind === 'add-street') return 'Add the street, like 4321 Dawes St.';
+  if (h.kind === 'add-number') return `Or type a house number on ${h.street}, from ${h.first * 100} to ${h.last * 100 + 99}, for its block.`;
+  return '';
+}
+
+function setupFind() {
+  const top = document.querySelector('.top');
+  const input = $('find-input');
+  const pop = $('find-pop');
+  const list = $('find-list');
+  let index = null;
+  let asked = '';
+  // On a phone the search opens over the page (.finding): its list fills the screen under the bar,
+  // down to the keyboard when that is up, and stays until something is chosen or Cancel is pressed.
+  const isPhone = () => PHONE.matches;
+  const finding = () => top.classList.contains('finding');
+
+  const draw = () => {
+    list.replaceChildren();
+    finder.results.forEach((r, i) => {
+      const li = el('li', null, null, list);
+      li.id = `find-${i}`;
+      li.dataset.i = i;
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(i === finder.active));
+      el('span', 'find-name', r.label, li);
+      el('span', 'find-sub', findWhere(r, index), li);
+    });
+    $('find-hint').textContent = finder.status || findHint(finder.hint);
+    if (finder.active >= 0) input.setAttribute('aria-activedescendant', `find-${finder.active}`);
+    else input.removeAttribute('aria-activedescendant');
+    const open = (document.activeElement === input || finding()) && (finder.results.length > 0 || Boolean($('find-hint').textContent));
+    pop.hidden = !open;
+    input.setAttribute('aria-expanded', String(open && finder.results.length > 0));
+  };
+
+  const run = async () => {
+    const text = input.value;
+    asked = text;
+    if (!text.trim()) {
+      Object.assign(finder, { results: [], hint: { kind: 'start' }, status: '', active: -1 });
+      draw();
+      return;
+    }
+    if (!index) {
+      Object.assign(finder, { results: [], hint: null, status: 'Loading the list of streets…', active: -1 });
+      draw();
+      try {
+        index = await loadStreets();
+      } catch (err) {
+        console.error(err);
+        if (asked === text) {
+          finder.status = 'The list of streets could not load. Check the connection, then type again.';
+          draw();
+        }
+        return;
+      }
+      if (asked !== text) return;           // typed on while it loaded: that run draws
+    }
+    const found = Q.find(index, text, { hoods: data.meta.hoods });
+    Object.assign(finder, found, { status: '', active: found.results.length ? 0 : -1 });
+    draw();
+  };
+
+  const fit = () => {
+    if (!finding()) return;
+    if (!isPhone()) { close(); return; }     // turned, or the window widened, past a phone's width
+    const seen = window.visualViewport;
+    const bottom = seen ? seen.offsetTop + seen.height : window.innerHeight;
+    const room = Math.max(120, Math.round(bottom - top.getBoundingClientRect().bottom));
+    document.documentElement.style.setProperty('--find-room', `${room}px`);
+  };
+  const open = () => {
+    top.classList.add('finding');
+    $('find-open').setAttribute('aria-expanded', 'true');
+    fit();
+    input.focus();
+  };
+  const close = () => {
+    if (!finding()) return;
+    top.classList.remove('finding');
+    $('find-open').setAttribute('aria-expanded', 'false');
+    pop.hidden = true;
+  };
+  for (const [target, type] of [[window, 'scroll'], [window, 'resize'], [window.visualViewport, 'resize'], [window.visualViewport, 'scroll']]) {
+    target?.addEventListener(type, fit, { passive: true });
+  }
+
+  const pick = (i) => {
+    const r = finder.results[i];
+    if (!r) return;
+    if (r.kind === 'street') {                 // a name to go on typing from
+      input.value = r.complete;
+      input.focus();
+      run();
+      return;
+    }
+    input.value = '';
+    run();
+    input.blur();
+    close();
+    if (r.kind === 'hood') goTo(r.beat);
+    else {
+      state.beat = hoodAt(r.x, r.y);
+      state.near = { x: r.x, y: r.y, r: state.near ? state.near.r : RADII[0].id, n: r.label };
+      update();
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  input.addEventListener('input', run);
+  input.addEventListener('focus', () => {
+    loadStreets().catch(() => {});             // most likely about to be needed
+    run();
+  });
+  input.addEventListener('blur', () => {
+    if (finding()) return;                     // a phone's keyboard put away: the list stays to read
+    pop.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+  });
+  input.addEventListener('keydown', (e) => {
+    const n = finder.results.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!n) return;
+      if (pop.hidden) { draw(); return; }
+      finder.active = (finder.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      draw();
+      $(`find-${finder.active}`).scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (n) pick(Math.max(0, finder.active));
+      else run();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();                       // and the map's pop-up stays as it is
+      if (finding() && !input.value) { close(); $('find-open').focus(); }
+      else if (!finding() && !pop.hidden) { pop.hidden = true; input.setAttribute('aria-expanded', 'false'); }
+      else if (input.value) { input.value = ''; run(); }
+    }
+  });
+  // a press on the list keeps the field focused (and the phone's keyboard up) until the click picks
+  pop.addEventListener('mousedown', (e) => e.preventDefault());
+  list.addEventListener('click', (e) => {
+    const li = e.target.closest('li[role="option"]');
+    if (li) pick(Number(li.dataset.i));
+  });
+  $('find-open').addEventListener('click', open);
+  $('find-cancel').addEventListener('click', () => { input.value = ''; run(); close(); });
+  // "/" from anywhere but a field: to the search, as on many sites
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+    e.preventDefault();
+    if (isPhone()) open(); else input.focus();
+  });
 }
 
 // ---- main loop -----------------------------------------------------------------------------------
@@ -1379,8 +1613,13 @@ async function start() {
     },
   });
 
+  if (data.meta.has_streets) {
+    $('find').hidden = false;
+    $('find-open').hidden = false;
+    setupFind();
+  }
   // On a phone the key would cover a third of the map; it starts folded there.
-  if (window.matchMedia('(max-width: 640px)').matches) $('map-key').open = false;
+  if (PHONE.matches) $('map-key').open = false;
   jumpBar();
   $('reset').addEventListener('click', () => { state.sev = null; state.cat = null; update(); });
   $('area-clear').addEventListener('click', () => goTo(state.beat));

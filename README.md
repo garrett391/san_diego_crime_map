@@ -1,6 +1,6 @@
 # San Diego neighborhood crime dashboard
 
-A dashboard that answers one question about one neighborhood: **how much crime is reported here, how serious is it, and is it getting better or worse?** It opens on North Park and works for any of San Diego's 125 police beats, or for the quarter mile around any one block.
+A dashboard that answers one question about one neighborhood: **how much crime is reported here, how serious is it, and is it getting better or worse?** It opens on North Park and works for any of San Diego's 125 police beats, or for the quarter mile around any address.
 
 ![The dashboard, opened on North Park](docs/dashboard.png)
 
@@ -38,13 +38,15 @@ Any neighborhood can be opened from the menu or by clicking it on the map, and e
 - **Monthly trend since 2020**, stacked by severity, with a 12-month average line and a rough outlook for the next three months.
 - **The neighborhood against the city**, both as running 12-month totals indexed to 2020.
 - **Map.** One circle per block, sized by the number of reports and colored by the most serious one. Click a circle for its reports. A density view is one click away.
-- **Around one block.** A block's pop-up has a link that narrows the whole page to a quarter or half mile around that block, across neighborhood lines: the headline, the trend, the map and the lists. Beside the count is what the neighborhood's own count comes to for an area that size, and the trend is drawn against the neighborhood's. Bookmark it to keep the view around your own block.
+- **Around one address.** Type an address (4321 Dawes St) or two streets that meet (30th and University) in the search at the top, or use the link in a block's pop-up, and the whole page narrows to a quarter or half mile around that block or corner, across neighborhood lines: the headline, the trend, the map and the lists. Beside the count is what the neighborhood's own count comes to for an area that size, and the trend is drawn against the neighborhood's. Bookmark it to keep the view around your own block. The search needs no geocoding service: SDPD's records since 2020 name about 26,000 hundred-blocks and 5,400 intersections, each with the point the city's geocoder gave it, and the page looks a typed address up among them, in the browser. A house number goes no further than its hundred-block, not even into the link.
 - **By type, busiest blocks, latest reports**, all for the period you pick (30 days, 3 months, 12 months, or everything since 2020). The latest reports give the time of day as well as the date.
 - **Day and hour.** For the same period, a grid of the week: one row per day, one column per hour, brighter where more happened, with each hour's and each day's total beside it and a sentence saying which hours and day stand out (only when they do by more than chance). A row runs from 6 am to 6 am, so a Friday night, bar closing included, stays on Friday's line.
 - **Next-door neighborhoods**, compared on the same footing: offenses, offenses per 1,000 residents and per square mile, and the change.
 - **What people are saying**, for whichever neighborhood is open. News and Reddit posts that name it, grouped so one incident covered by eight outlets shows once. A post that names an intersection or block is pinned on the map. Police dispatch calls and Get It Done reports from the last 30 days are listed day by day and drawn as small dots on their blocks (a hollow ring where the only report was graffiti). Buttons above the map show or hide each layer, offenses included, with a count beside each.
 
 ![The day-and-hour chart for the Gaslamp since 2020: Friday and Saturday nights from 11 pm to 3 am stand out](docs/day-and-hour.png)
+
+![The address search with Adams Ave typed: its corners from University Heights to Rolando, and a note that a house number finds its block](docs/address-search.png)
 
 Severity and type filters at the top apply to everything. The filters, period, neighborhood and area are kept in the URL, so a view can be bookmarked, or shared with the Copy link button beside the filters. The browser's Back button returns to the neighborhood or area you were looking at before; changing a filter or the period does not add a step to go back through.
 
@@ -100,14 +102,16 @@ News, Reddit, archive ─chatter─▶ chatter/items.jsonl ───────
 | `pipeline/census.py`, `census/blocks_2020.csv` | Residents: the 2020 Census count for every block in the county (kept in the repository), and the rules that turn blocks into a neighborhood's residents |
 | `pipeline/dispatch.py` | Police dispatch: each neighborhood's recent calls about a possible crime, in plain words, placed on their blocks |
 | `pipeline/getitdone.py` | Get It Done (311): residents' recent reports of graffiti, and of anything else whose own words describe a crime, placed on their blocks |
+| `pipeline/streets.py` | The address search's list of streets: every hundred-block and intersection in the records, with the point most of its reports were given, and the different ways one street is written made into one |
 | `pipeline/config.py` | Home neighborhood, data URLs, the fewest residents a rate needs, chatter settings |
 | `site/js/stats.js` | Every number on the page, as pure functions |
+| `site/js/search.js` | The address search: reading what was typed, matching street names however they are written, and placing a block or a corner that has no report of its own |
 | `site/js/charts.js`, `map.js`, `app.js` | Hand-drawn SVG charts, the MapLibre map, and the page logic |
 | `site/css/styles.css`, `site/fonts/` | The look of the page. On a phone it is laid out differently: no boxes, the map edge to edge, tables as lines, and a bar along the bottom to jump between parts. Headings and figures are set in Newsreader (SIL Open Font License), served from this folder |
 | `analysis/backtest.py` | The replay behind decision 3 |
-| `tests/` | Python tests, including a full build of a tiny made-up city, and JavaScript tests for the statistics |
+| `tests/` | Python tests, including a full build of a tiny made-up city, and JavaScript tests for the statistics and the address search |
 
-The build is rerun from scratch every time, because the city rewrites past years as investigations proceed. It writes to a temporary folder and swaps it in only on success. The page loads about 400 KB of its own files up front, then four files for the neighborhood on screen: its offenses (North Park's is 480 KB), its stories, its police calls and its Get It Done reports. The view around a block loads the same four for each neighborhood its circle comes near, and picks the records inside the circle out of them in the browser.
+The build is rerun from scratch every time, because the city rewrites past years as investigations proceed. It writes to a temporary folder and swaps it in only on success. The page loads about 400 KB of its own files up front, then four files for the neighborhood on screen: its offenses (North Park's is 480 KB), its stories, its police calls and its Get It Done reports. The view around a block loads the same four for each neighborhood its circle comes near, and picks the records inside the circle out of them in the browser. The address search's list of streets (`streets.json`, 210 KB as sent) loads the first time the search is used.
 
 The only Python dependency is DuckDB. The page uses MapLibre GL from a CDN and CARTO's free Dark Matter basemap, with no build step and no API keys.
 
@@ -115,10 +119,10 @@ The only Python dependency is DuckDB. The page uses MapLibre GL from a CDN and C
 
 ```
 python -m pytest
-node --test tests/js/stats.test.mjs
+node --test tests/js/stats.test.mjs tests/js/search.test.mjs
 ```
 
-The JavaScript suite includes a check that the browser's year-over-year counts match the pipeline's for the real data, when a build is present.
+When a build is present, the JavaScript suites also check that the browser's year-over-year counts match the pipeline's for the real data, and that the search finds real addresses in the real list of streets.
 
 ## Publishing on GitHub Pages
 
@@ -132,6 +136,7 @@ Each run also collects news and Reddit posts and commits what it found to `chatt
 
 - These are **reports**, not convictions, and crimes nobody reported are not here.
 - Addresses are rounded to the hundred-block. A circle marks a block, never a building.
+- The address search knows only what SDPD's records name. A block with no report since 2020 is placed between the blocks either side of it on the same street, when those are near, and two streets that no report names together meet where their nearest blocks do; the list says when a place was found that way. A street with no report at all cannot be found, nor can an address outside the city's police beats.
 - The view around a block counts a report when its block's point falls inside the circle, so its edge is only as exact as a block. About 4% of offenses have no usable address; they cannot be placed and are left out of it, so its counts run slightly low beside a neighborhood's. There is no count of the residents of such an area, so it has no rate per resident.
 - A rate per resident divides everyone's reports by only the people who live there. Where many people come to work, shop, drink or swim (downtown, Mission Valley, Old Town, the beaches) it runs far above anything a resident experiences: East Village comes out at 261 per 1,000 and Old Town at 516, against 41 for North Park. Compare residential neighborhoods with each other, not with those.
 - Residents are counted as of 2020. Where a lot of housing has been built since, more people live there now and the true rate is lower than the one shown.
@@ -148,7 +153,7 @@ Each run also collects news and Reddit posts and commits what it found to `chatt
 
 - **More from the dispatch log.** It goes back to 2015 and has the time of every call. Only the last 30 days are used, as a feed; a trend of calls, or calls by hour, would come from the same files.
 - **A better chatter filter.** A small language model could replace the keyword rules for relevance and location.
-- **Around an address.** The view around a block starts from a block that has a report on the map. Starting from a typed address would take a geocoder.
+- **Every street in the search.** The search knows the blocks and corners in SDPD's records. The county's street centerlines (SanGIS), which carry each block's range of house numbers, would add the quiet streets that have no report at all.
 - **Better resident counts.** Splitting each census block between neighborhoods by area instead of by its centre, and bringing 2020 up to date with the Census Bureau's yearly estimates.
 
 ## Data and credits
