@@ -343,3 +343,176 @@ export function indexChart(root, model) {
   draw();
   onResize(root, draw);
 }
+
+// ---- the week, by day and hour ------------------------------------------------------------------
+
+// The density map's ramp (map.js): one hue, brighter = more. An hour with none is a plain cell.
+export const HEAT = ['#1c5cab', '#3987e5', '#86b6ef', '#cde2fb'];
+
+/** A count's color: t is its share of the busiest cell, 0 to 1. */
+export function heatColor(t) {
+  const pos = Math.max(0, Math.min(1, t)) * (HEAT.length - 1);
+  const i = Math.min(HEAT.length - 2, Math.floor(pos));
+  const [a, b] = [HEAT[i], HEAT[i + 1]].map((hex) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)));
+  return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * (pos - i))).join(', ')})`;
+}
+
+/**
+ * model = {
+ *   cells: [7 rows][24 columns]   counts; a row is a day from `start` to `start` the next morning
+ *   days:  ['Monday', ...]        the rows' names
+ *   start: 6                      the hour each row (and the first column) starts at
+ * }
+ * Above the grid, each hour's total over the week; beside it, each day's total.
+ */
+export function weekChart(root, model) {
+  const draw = () => {
+    hideTip();
+    root.replaceChildren();
+    const W = root.clientWidth;
+    if (W < 200) return;
+    const { cells, days, start } = model;
+    const narrow = W < 560;
+    const rowTotals = cells.map((row) => row.reduce((a, v) => a + v, 0));
+    const colTotals = cells[0].map((_, c) => cells.reduce((a, row) => a + row[c], 0));
+    const total = rowTotals.reduce((a, v) => a + v, 0);
+    const max = Math.max(1, ...cells.flat());
+    const M = { l: narrow ? 34 : 40, r: narrow ? 44 : 104, t: 2, b: 24 };
+    const barsH = narrow ? 34 : 44;
+    const rowH = narrow ? 24 : 26;
+    const gridW = W - M.l - M.r;
+    const cw = gridW / 24;
+    const top = M.t + barsH + 6;
+    const H = top + 7 * rowH + M.b;
+    const x = (c) => M.l + c * cw;
+    const y = (r) => top + r * rowH;
+    const side = M.l + gridW + 8;                       // where each day's bar starts
+    const sideW = M.r - 8 - (narrow ? 2 : 46);           // and how long the longest is; the rest holds the totals
+    const hourOf = (c) => (start + c) % 24;
+    const share = (n) => (total ? `${((100 * n) / total).toFixed(n / total < 0.095 ? 1 : 0)}%` : '–');
+
+    const root_ = svg('svg', {
+      width: W, height: H, viewBox: `0 0 ${W} ${H}`, tabindex: 0, role: 'img', class: 'chart week',
+      'aria-label': `Reports by day of the week and hour of the day. Each row is a day from ${F.hour(start)} to ${F.hour(start)} the next morning. `
+        + 'Arrow keys step through the hours and days; the table has the same figures.',
+    }, root);
+
+    const band = svg('rect', { y: M.t, width: cw, height: barsH, class: 'hover-band', visibility: 'hidden' }, root_);
+    const colMax = Math.max(1, ...colTotals);
+    colTotals.forEach((n, c) => {
+      if (!n) return;
+      const h = Math.max(1, (n / colMax) * barsH);
+      svg('path', { d: roundedTop(x(c) + 1, M.t + barsH - h, cw - 2, h, 2), class: 'week-bar' }, root_);
+    });
+    svg('line', { x1: M.l, x2: M.l + gridW, y1: M.t + barsH + 0.5, y2: M.t + barsH + 0.5, class: 'axis' }, root_);
+    // what each hour would have if the reports were spread evenly over the day
+    const even = M.t + barsH - (total / 24 / colMax) * barsH;
+    if (total) svg('line', { x1: M.l, x2: M.l + gridW, y1: even, y2: even, class: 'even-line' }, root_);
+
+    cells.forEach((row, r) => {
+      row.forEach((n, c) => {
+        svg('rect', {
+          x: x(c) + 1, y: y(r) + 1, width: Math.max(1, cw - 2), height: rowH - 2, rx: 2,
+          fill: n ? heatColor(n / max) : 'var(--grid)',
+        }, root_);
+      });
+      svg('text', { x: M.l - 8, y: y(r) + rowH / 2 + 4, class: 'tick', 'text-anchor': 'end' }, root_).textContent = days[r].slice(0, 3);
+    });
+
+    const rowMax = Math.max(1, ...rowTotals);
+    if (total) {
+      const ex = side + (total / 7 / rowMax) * sideW;
+      svg('line', { x1: ex, x2: ex, y1: top, y2: y(7), class: 'even-line' }, root_);
+    }
+    rowTotals.forEach((n, r) => {
+      const len = (n / rowMax) * sideW;
+      if (n) svg('rect', { x: side, y: y(r) + rowH / 2 - 5, width: Math.max(1, len), height: 10, rx: 2, class: 'week-bar' }, root_);
+      if (!narrow) svg('text', { x: W - 2, y: y(r) + rowH / 2 + 4, class: 'tick', 'text-anchor': 'end' }, root_).textContent = F.int(n);
+    });
+
+    // every six hours along the bottom
+    for (let c = 0; c <= 24; c += 6) {
+      const anchor = c === 0 ? 'start' : c === 24 ? 'end' : 'middle';
+      svg('line', { x1: x(c), x2: x(c), y1: y(7) + 1, y2: y(7) + 5, class: 'axis' }, root_);
+      svg('text', { x: x(c), y: y(7) + 17, class: 'tick', 'text-anchor': anchor }, root_).textContent = F.hour(hourOf(c));
+    }
+
+    const ring = svg('rect', { width: Math.max(1, cw), height: rowH, rx: 3, class: 'cell-focus', visibility: 'hidden' }, root_);
+
+    // what one hour of one day, one hour of every day, or one whole day comes to
+    let active = null;            // [row, column] of the cell the keyboard is on
+    const cellTip = (r, c, clientX, clientY) => {
+      const h = hourOf(c);
+      const night = h < start;
+      ring.setAttribute('x', x(c));
+      ring.setAttribute('y', y(r));
+      ring.setAttribute('visibility', 'visible');
+      band.setAttribute('visibility', 'hidden');
+      showTip((t) => {
+        tipTitle(t, `${days[r]}${night ? ' night' : 's'}, ${F.hours(h, h + 1)}`, night ? `Early ${days[(r + 1) % 7]} morning` : null);
+        tipRow(t, cells[r][c] ? heatColor(cells[r][c] / max) : 'var(--grid)', F.int(cells[r][c]), cells[r][c] === 1 ? 'report' : 'reports');
+        tipRow(t, null, share(cells[r][c]), 'of all those with a time');
+      }, clientX, clientY);
+    };
+    const hourTip = (c, clientX, clientY) => {
+      const h = hourOf(c);
+      band.setAttribute('x', x(c));
+      band.setAttribute('visibility', 'visible');
+      ring.setAttribute('visibility', 'hidden');
+      showTip((t) => {
+        const span = F.hours(h, h + 1);
+        tipTitle(t, `${span[0].toUpperCase()}${span.slice(1)}, every day`);
+        tipRow(t, 'var(--accent)', F.int(colTotals[c]), colTotals[c] === 1 ? 'report' : 'reports');
+        tipRow(t, null, share(colTotals[c]), `of the day’s; an even spread is ${(100 / 24).toFixed(1)}%`);
+      }, clientX, clientY);
+    };
+    const dayTip = (r, clientX, clientY) => {
+      band.setAttribute('visibility', 'hidden');
+      ring.setAttribute('visibility', 'hidden');
+      showTip((t) => {
+        tipTitle(t, `${days[r]}s`, `${F.hour(start)} to ${F.hour(start)} the next morning`);
+        tipRow(t, 'var(--accent)', F.int(rowTotals[r]), rowTotals[r] === 1 ? 'report' : 'reports');
+        tipRow(t, null, share(rowTotals[r]), `of the week’s; an even spread is ${(100 / 7).toFixed(0)}%`);
+      }, clientX, clientY);
+    };
+    const leave = () => {
+      band.setAttribute('visibility', 'hidden');
+      ring.setAttribute('visibility', 'hidden');
+      hideTip();
+      active = null;
+    };
+
+    const hit = svg('rect', { x: M.l, y: M.t, width: W - M.l, height: y(7) - M.t, fill: 'transparent' }, root_);
+    hit.addEventListener('pointermove', (e) => {
+      const box = root_.getBoundingClientRect();
+      const px = e.clientX - box.left;
+      const py = e.clientY - box.top;
+      const c = Math.floor((px - M.l) / cw);
+      const r = Math.floor((py - top) / rowH);
+      if (c >= 0 && c < 24 && py < top) hourTip(c, e.clientX, e.clientY);
+      else if (c >= 0 && c < 24 && r >= 0 && r < 7) cellTip(r, c, e.clientX, e.clientY);
+      else if (c >= 24 && r >= 0 && r < 7) dayTip(r, e.clientX, e.clientY);
+      else leave();
+    });
+    hit.addEventListener('pointerleave', leave);
+    root_.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      if (!active) {
+        // start on the busiest cell
+        let best = [0, 0];
+        cells.forEach((row, r) => row.forEach((n, c) => { if (n > cells[best[0]][best[1]]) best = [r, c]; }));
+        active = best;
+      } else {
+        active = [Math.max(0, Math.min(6, active[0] + step[0])), Math.max(0, Math.min(23, active[1] + step[1]))];
+      }
+      const [r, c] = active;
+      const box = root_.getBoundingClientRect();
+      cellTip(r, c, box.left + x(c + 1), box.top + y(r + 1));
+    });
+    root_.addEventListener('blur', leave);
+  };
+  draw();
+  onResize(root, draw);
+}

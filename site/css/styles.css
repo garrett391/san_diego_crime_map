@@ -176,6 +176,14 @@ figcaption { margin-top: 8px; }
 .chart .crosshair { stroke: var(--axis); stroke-width: 1; }
 .chart .end-label { fill: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chart .end-label.strong { fill: var(--text); font-weight: 600; }
+.chart .week-bar { fill: var(--accent); }
+.chart .cell-focus { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.chart .even-line { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 3; }
+.key-even { display: inline-block; width: 16px; height: 0; border-top: 1px dashed var(--text-2); }
+.key-ramp { display: inline-block; width: 64px; height: 10px; border-radius: 2px; }
+.when { margin-top: var(--gap); }
+.when .card-head .sub { margin-right: auto; }
+.when figcaption { max-width: 110ch; }
 .empty { color: var(--muted); padding: 24px 0; }
 
 .tip {
@@ -347,7 +355,8 @@ tr.clickable:hover td { background: var(--wash); }
   /* parts of the page: flat, under a rule */
   .card { background: none; border: 0; border-radius: 0; padding: 0; }
   .summary, .grid-trend, .grid-explore, .col { gap: 0; }
-  .grid-trend > .card, .col > .card:not(.map-card), main > section.card { border-top: 1px solid var(--border); padding: 22px 0 26px; }
+  .grid-trend > .card, .col > .card:not(.map-card), main > section.card, .when { border-top: 1px solid var(--border); padding: 22px 0 26px; }
+  .when { margin-top: 0; }
   h2, h3 { font-size: 21px; }
   .section-head { margin: 0; padding: 26px 0 14px; border-top: 1px solid var(--border); }
   .section-head h2 { font-size: 28px; }
@@ -391,7 +400,7 @@ tr.clickable:hover td { background: var(--wash); }
   #latest tr, #nearby tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; padding: 11px 0; border-bottom: 1px solid var(--grid); }
   #latest tr:last-child, #nearby tr:last-child { border-bottom: 0; }
   #latest td[data-col="Offense"] { grid-area: 1 / 1; font-size: 15px; }
-  #latest td[data-col="Date"] { grid-area: 1 / 2; font-size: 12.5px; }
+  #latest td[data-col="When"] { grid-area: 1 / 2; font-size: 12.5px; }
   #latest td[data-col="Block"] { grid-area: 2 / 1 / auto / -1; padding-left: 17px; color: var(--text-2); font-size: 13px; }
   #latest .row-button { text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; padding-block: 4px; }
 

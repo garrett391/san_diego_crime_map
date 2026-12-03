@@ -6,6 +6,8 @@
 # here (see pipeline/chatter.py); a run on your own computer also reads Reddit directly. Pull before
 # pushing a local run: .gitattributes lets the two sets of new lines in items.jsonl merge on their own.
 # Police dispatch calls are one of the city's files, so `fetch` brings those in fresh on every run.
+# `fetch` also asks SDPD's map service for the time of day of each offense; the cached data/ keeps
+# the last copy, so most runs ask only for the newest reports (pipeline/times.py).
 name: Publish dashboard
 
 on:
@@ -50,7 +52,7 @@ jobs:
       - name: Build
         run: |
           python -m pipeline build | tee build.log
-          grep -E "(dispatch|getitdone):" build.log | sed -E 's/^ +/::notice title=Build::/' || true
+          grep -E "(dispatch|getitdone|times of day):" build.log | sed -E 's/^ +/::notice title=Build::/' || true
       # Optional: a failure here leaves the stored items on the page, as the build already put them.
       - name: Collect news and Reddit posts
         continue-on-error: true

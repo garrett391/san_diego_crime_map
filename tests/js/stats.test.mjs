@@ -218,6 +218,45 @@ test('placeCounts, countByCategory, countByOffense and records', () => {
   assert.equal(S.records(h, all, -1, ctx.today, { place: 0 }).length, 3);
 });
 
+test('weekGrid: rows are days from 6 am to 6 am, Monday first; columns are hours from 6 am', () => {
+  const ctx = S.context(meta());
+  assert.equal(ctx.weekday0, 2);                               // 2020-01-01 was a Wednesday
+  const at = (h, m = 0) => h * 60 + m;
+  const records = [
+    ['2022-01-03', at(5, 59), 1],     // Monday before 6 am: the end of Sunday night
+    ['2022-01-07', at(21, 30), 1],    // Friday, 9:30 pm
+    ['2022-01-08', at(1, 15), 1],     // Saturday, 1:15 am: still Friday night
+    ['2022-01-08', at(6), 1],         // Saturday, 6 am: Saturday's row begins
+    ['2022-01-08', -1, 1],            // no time: counted, not placed
+    ['2022-01-09', at(23), 0],        // Sunday, 11 pm, but a type the mask leaves out
+  ];
+  const h = {
+    day: records.map((r) => day(r[0])), tod: records.map((r) => r[1]), off: records.map((r) => r[2]),
+    lag: records.map(() => 0), place: records.map(() => -1),
+  };
+  const mask = S.offenseMask(ctx, new Set([1]), null);
+  const { cells, timed, total } = S.weekGrid(h, mask, ctx, -1, ctx.today);
+  assert.equal(total, 5);
+  assert.equal(timed, 4);
+  const placed = [];
+  cells.forEach((row, r) => row.forEach((n, c) => { if (n) placed.push([r, c, n]); }));
+  assert.deepEqual(placed, [[4, 15, 1], [4, 19, 1], [5, 0, 1], [6, 23, 1]]);
+  // a build without times has no tod column: nothing is placed, everything is counted
+  const { tod, ...untimed } = h;
+  assert.deepEqual(S.weekGrid(untimed, mask, ctx, -1, ctx.today).timed, 0);
+  assert.deepEqual(S.weekGrid(untimed, mask, ctx, -1, ctx.today).total, 5);
+  // and the range bounds work as everywhere else: after a day, through a day
+  assert.equal(S.weekGrid(h, mask, ctx, day('2022-01-07'), day('2022-01-08')).total, 3);
+});
+
+test('busiest: the run of neighbors with the largest (or smallest) sum, going round the ring', () => {
+  const hours = [5, 1, 1, 1, 9, 9, 2, 1];
+  assert.deepEqual(S.busiest(hours, 2), { start: 4, sum: 18 });
+  assert.deepEqual(S.busiest(hours, 3), { start: 4, sum: 20 });
+  assert.deepEqual(S.busiest(hours, 2, { least: true }), { start: 1, sum: 2 });
+  assert.deepEqual(S.busiest([4, 0, 0, 3], 2), { start: 3, sum: 7 });        // the run wraps past the end
+});
+
 test('daysSince counts calendar days on the reader’s clock, not 24-hour stretches', () => {
   const downloaded = new Date(2026, 9, 6, 17, 58).toISOString();             // 5:58 pm on Oct 6, local time
   assert.equal(S.daysSince(downloaded, new Date(2026, 9, 6, 23, 59)), 0);
@@ -255,6 +294,7 @@ test('within: the records around a point, from more than one hood, as one hood',
     day: [day('2021-03-01'), day('2022-01-05'), day('2022-01-06'), day('2022-01-07'), day('2022-01-08')],
     lag: [1, 2, 3, 4, 5], off: [1, 0, 1, 2, 1], sec: [0, 1, 0, 1, 0],
     place: [0, 1, 2, 3, -1],                    // the corner, 400 m, 405 m, a place with no point, no place at all
+    tod: [600, -1, 300, 10, 20],
   };
   const next = {
     places: [['200 m south', ...north(-200)], ['Corner, as the next neighborhood has it', ...CORNER], ['Far away', ...north(-900)]],
@@ -262,6 +302,7 @@ test('within: the records around a point, from more than one hood, as one hood',
     day: [day('2020-06-01'), day('2022-01-06'), day('2022-02-01')],
     lag: [9, 8, 7], off: [2, 2, 0], sec: [0, 1, 0],
     place: [0, 1, 2],
+    tod: [1000, 90, 5],
   };
   const area = S.within([here, next], ...CORNER, quarterMile);
 
@@ -273,6 +314,7 @@ test('within: the records around a point, from more than one hood, as one hood',
   assert.deepEqual(area.place, [2, 0, 1, 0]);
   assert.deepEqual(area.place.map((p) => area.places[p][0]), ['200 m south', 'Corner', '400 m north', 'Corner']);
   assert.deepEqual(area.sec.map((s) => area.sections[s]), ['594 PC VANDALISM', '484 PC THEFT', '459 PC BURGLARY', '484 PC THEFT']);
+  assert.deepEqual(area.tod, [1000, 600, -1, 90]);
 
   // it is a hood like any other: the counting functions read it unchanged
   const ctx = S.context(meta());
@@ -283,9 +325,12 @@ test('within: the records around a point, from more than one hood, as one hood',
   assert.equal(S.records(area, all, -1, ctx.today, { limit: 1 })[0], 3);
 
   // a wider circle takes in the block 405 m north, and nothing at all is an empty hood
-  assert.equal(S.within([here, next], ...CORNER, 2 * quarterMile).day.length, 5);
+  // (two reports on one day, one from each file, in the order they happened)
+  const wide = S.within([here, next], ...CORNER, 2 * quarterMile);
+  assert.equal(wide.day.length, 5);
+  assert.deepEqual(wide.tod, [1000, 600, -1, 90, 300]);
   assert.deepEqual(S.within([here, next], CORNER[0] + 500000, CORNER[1], quarterMile),
-    { places: [], sections: [], day: [], lag: [], off: [], place: [], sec: [] });
+    { places: [], sections: [], day: [], lag: [], off: [], place: [], sec: [], tod: [] });
 });
 
 // When the pipeline has been run, the browser and the pipeline must agree on every comparison.

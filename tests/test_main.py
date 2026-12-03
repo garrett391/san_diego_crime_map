@@ -32,3 +32,10 @@ def test_a_failed_get_it_done_download_does_not_fail_fetch(monkeypatch):
     assert main(["fetch"]) == 0
     results["pd_nibrs_2026_datasd.csv"] = "failed (timed out)"
     assert main(["fetch"]) == 1
+
+
+def test_a_failed_times_download_does_not_fail_fetch(monkeypatch):
+    # the build goes on with the last copy of the times of day, or without them
+    results = {"pd_nibrs_2026_datasd.csv": "unchanged", "offense_times.csv": "failed (400: Unable to complete operation.)"}
+    monkeypatch.setattr(pipeline.fetch, "fetch", lambda years=None, force=False: results)
+    assert main(["fetch"]) == 0

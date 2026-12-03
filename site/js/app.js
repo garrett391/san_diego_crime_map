@@ -3,7 +3,7 @@
 
 import * as S from './stats.js';
 import * as F from './format.js';
-import { trendChart, indexChart, hideTip } from './charts.js';
+import { trendChart, indexChart, weekChart, HEAT, hideTip } from './charts.js';
 import { createMap } from './map.js';
 
 const SEV_COLORS = ['#b7d3f6', '#5598e7', '#1c5cab'];     // high, medium, low: --sev-* in styles.css
@@ -16,6 +16,8 @@ const RANGES = [
   { id: 'all', label: 'Since 2020', days: null, phrase: 'since 2020' },
 ];
 const MODES = [{ id: 'dots', label: 'Blocks' }, { id: 'heat', label: 'Density' }];
+// The rows of the day-and-hour chart (S.weekGrid), Monday first.
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 // How far around one block the page can be narrowed to (see loadArea).
 const RADII = [{ id: '25', label: '¼ mile', miles: 0.25 }, { id: '50', label: '½ mile', miles: 0.5 }];
 const METRES_PER_MILE = 1609.344;
@@ -513,6 +515,12 @@ function rangeBounds() {
   return { ...r, after: r.days === null ? -1 : ctx.today - r.days, through: ctx.today };
 }
 
+/** When a record's offense happened: its date, and its time where the report gives one. */
+function when(hood, i, options) {
+  const day = F.date(S.dayToDate(hood.day[i], data.meta.epoch), options);
+  return hood.tod && hood.tod[i] >= 0 ? `${day}, ${F.timeOfDay(hood.tod[i])}` : day;
+}
+
 function incidentList(hood, indices, limit = 40) {
   const list = el('div', 'pop-list');
   for (const i of indices.slice(0, limit)) {
@@ -521,7 +529,7 @@ function incidentList(hood, indices, limit = 40) {
     swatch(o.sev, item);
     const line = el('div', null, null, item);
     el('span', null, `${o.label} `, line);
-    el('span', 'pop-date', F.date(S.dayToDate(hood.day[i], data.meta.epoch)), line);
+    el('span', 'pop-date', when(hood, i), line);
     el('div', 'pop-code', hood.sections[hood.sec[i]], item);
   }
   if (indices.length > limit) el('div', 'pop-date', `…and ${F.int(indices.length - limit)} more`, list);
@@ -819,6 +827,85 @@ function renderExplore(hood, mask) {
   }
 
   renderLatest();
+  renderWhen();
+}
+
+/**
+ * When in the week the period's reports happened, as far as their times are known (S.weekGrid). A time
+ * of day is called busy or quiet only when it is well beyond chance: the busiest of 24 hours is always
+ * somewhat above an even spread, so it has to be at least three times the usual chance variation above it.
+ */
+function renderWhen() {
+  const card = $('when');
+  card.hidden = !data.meta.has_times;               // a build made without the times file
+  if (card.hidden) return;
+  const { hood, mask, range } = current;
+  const { cells, timed, total } = S.weekGrid(hood, mask, ctx, range.after, range.through);
+  const hours = cells[0].map((_, c) => cells.reduce((a, row) => a + row[c], 0));      // from S.ROW_STARTS
+  const days = cells.map((row) => row.reduce((a, v) => a + v, 0));
+  const at = (c) => S.ROW_STARTS + c;
+  $('when-sub').textContent = `Counts: ${range.phrase}, by the hour the offense happened`;
+  $('when-table-toggle').hidden = !timed;
+  const legend = $('when-legend');
+  legend.replaceChildren();
+  const caption = $('when-caption');
+  if (!timed) {
+    $('when-chart').replaceChildren();
+    $('when-table').replaceChildren();
+    el('p', 'empty', total ? 'None of the reports in this period gives a time of day.' : 'Nothing in this period matches the filters.', $('when-chart'));
+    caption.textContent = '';
+    return;
+  }
+
+  const max = Math.max(...cells.flat());
+  let li = el('li', null, null, legend);
+  el('span', 'swatch', null, li).style.background = 'var(--grid)';
+  el('span', null, 'None', li);
+  li = el('li', null, null, legend);
+  el('span', null, '1', li);
+  el('span', 'key-ramp', null, li).style.background = `linear-gradient(to right, ${HEAT.join(', ')})`;
+  el('span', null, `${F.int(max)} in one hour of one day`, li);
+  li = el('li', null, null, legend);
+  el('span', 'swatch', null, li).style.background = 'var(--accent)';
+  el('span', null, 'Totals for each hour and each day', li);
+  li = el('li', null, null, legend);
+  el('span', 'key-even', null, li);
+  el('span', null, 'If spread evenly', li);
+  weekChart($('when-chart'), { cells, days: DAYS, start: S.ROW_STARTS });
+
+  const share = (n) => `${F.int((100 * n) / timed)}%`;
+  const stands = (n, even) => (n - even) / Math.sqrt(even) >= 3;
+  const parts = [];
+  const busy = S.busiest(hours, 3);
+  if (timed < 100) {
+    parts.push(`With ${plural(timed, 'report')} that give a time, any pattern here is mostly chance; a longer period shows more.`);
+  } else if (stands(busy.sum, timed / 8)) {
+    const quiet = S.busiest(hours, 3, { least: true });
+    parts.push(`The busiest three hours are ${F.hours(at(busy.start), at(busy.start + 3))}, with ${share(busy.sum)} of these reports, `
+      + `and the quietest ${F.hours(at(quiet.start), at(quiet.start + 3))}, with ${share(quiet.sum)}; an even spread would put 13% in any three hours.`);
+  } else {
+    parts.push('No time of day stands out from the rest by more than chance.');
+  }
+  if (timed >= 100) {
+    const top = days.indexOf(Math.max(...days));
+    parts.push(stands(days[top], timed / 7)
+      ? `${DAYS[top]}s have the most, ${share(days[top])} of the week’s (an even spread: 14%).`
+      : 'No day of the week stands out.');
+  }
+  parts.push(`Each row runs from ${F.hour(S.ROW_STARTS)} to ${F.hour(S.ROW_STARTS)} the next morning, so a night stays on one line.`);
+  if (timed < total) {
+    const missing = (100 * (total - timed)) / total;
+    parts.push(`${F.int(total - timed)} of the ${F.int(total)} reports (${missing < 0.5 ? 'under 1' : F.int(missing)}%) give no time and are left out.`);
+  }
+  caption.textContent = parts.join(' ');
+
+  // the same figures as a table: one row per hour, one column per day
+  const rows = hours.map((n, c) => {
+    const h = at(c) % 24;
+    return { cells: [`${F.hours(h, h + 1)}${h < S.ROW_STARTS ? ', next morning' : ''}`, ...cells.map((row) => F.int(row[c])), F.int(n)] };
+  });
+  rows.push({ cells: ['Whole day', ...days.map(F.int), F.int(timed)], className: 'is-home' });
+  table($('when-table'), [{ label: 'Hour' }, ...DAYS.map((d) => ({ label: d.slice(0, 3), num: true })), { label: 'Every day', num: true }], rows);
 }
 
 /** The newest reports in the period, a page at a time; "Show more" redraws only this list. */
@@ -827,13 +914,13 @@ function renderLatest() {
   const latest = S.records(hood, mask, range.after, range.through, { limit: state.latestShown + 1 });
   const more = latest.length > state.latestShown;      // one extra was asked for to know whether there are more
   if (more) latest.pop();
-  $('latest-sub').textContent = latest.length ? 'Date the offense happened, not when it was reported' : '';
+  $('latest-sub').textContent = latest.length ? 'When the offense happened, not when it was reported' : '';
   $('latest-more').hidden = !more;
   if (!latest.length) {
     $('latest').replaceChildren();
     el('p', 'empty', 'Nothing in this period matches the filters.', $('latest'));
   } else {
-    table($('latest'), [{ label: 'Date' }, { label: 'Offense' }, { label: 'Block' }], latest.map((i) => {
+    table($('latest'), [{ label: 'When' }, { label: 'Offense' }, { label: 'Block' }], latest.map((i) => {
       const o = data.meta.offenses[hood.off[i]];
       const offense = el('span', 'offense');
       swatch(o.sev, offense);
@@ -848,7 +935,7 @@ function renderLatest() {
           where.addEventListener('click', () => showOnMap([hood.places[p][1] / 1e5, hood.places[p][2] / 1e5], () => openPlace(p)));
         }
       }
-      return { cells: [{ text: F.date(S.dayToDate(hood.day[i], data.meta.epoch)), dim: true, nowrap: true }, offense, where] };
+      return { cells: [{ text: when(hood, i), dim: true, nowrap: true }, offense, where] };
     }));
   }
 }
@@ -1126,6 +1213,19 @@ function renderMethod() {
       + `SDPD’s label and the address agree ${qa.label_matches_address_pct}% of the time, so totals here differ slightly from SDPD’s own dashboard. `
       + `${qa.mapped_pct}% of offenses can be drawn on the map. Addresses are rounded to the hundred-block, so a circle marks a block, never a building.`, d);
   });
+  if (meta.has_times) {
+    block('The time of day', (d) => {
+      el('p', null, 'The city’s yearly files give only the date of an offense. The time comes from the map service behind SDPD’s own crime map, which holds the same reports '
+        + 'with the time the report says the offense happened, on San Diego’s clock. For something found afterwards (a car broken into overnight, a stolen package, a fraud) '
+        + 'that time can only be the victim’s best guess.', d);
+      el('p', null, 'Two times stand for “not known” in SDPD’s records rather than for a time. Since 2020, reports at exactly 12:00 noon have outnumbered those at 11:00 or 1:00 '
+        + 'for every kind of crime that victims report, from about two to one for assaults to nearly seven to one for fraud, but not for the arrests officers make on the spot. '
+        + 'And 12:01 am comes up 20 times as often as 1:01 am. '
+        + `Reports at those two times are treated as having none, which leaves the hour after noon a little low. In all, ${(100 - qa.timed_pct).toFixed(1)}% of offenses have no time and are left out of the day-and-hour chart.`, d);
+      el('p', null, 'Each row of that chart is a day from 6 am to 6 am the next morning, so that a night, 1 am included, stays on one line. '
+        + 'The busiest of 24 hours is always somewhat above an even spread, so the caption calls an hour or a day busy only when it is at least three times the usual chance variation above it.', d);
+    });
+  }
   block('The area around one block', (d) => {
     el('p', null, 'A block’s pop-up on the map can narrow the whole page to a quarter or half mile around that block, across neighborhood lines. '
       + 'A report counts when the point of its block falls inside the circle, so the edge is only as exact as a block. '
@@ -1286,6 +1386,12 @@ async function start() {
   $('area-clear').addEventListener('click', () => goTo(state.beat));
   $('trend-table-toggle').addEventListener('click', (e) => {
     const box = $('trend-table');
+    box.hidden = !box.hidden;
+    e.currentTarget.setAttribute('aria-expanded', String(!box.hidden));
+    e.currentTarget.textContent = box.hidden ? 'Show as table' : 'Hide table';
+  });
+  $('when-table-toggle').addEventListener('click', (e) => {
+    const box = $('when-table');
     box.hidden = !box.hidden;
     e.currentTarget.setAttribute('aria-expanded', String(!box.hidden));
     e.currentTarget.textContent = box.hidden ? 'Show as table' : 'Hide table';

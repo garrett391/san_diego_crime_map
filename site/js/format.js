@@ -44,3 +44,23 @@ export function month(year, monthIndex, { long = false } = {}) {
 export function localDay(moment) {
   return new Date(Date.UTC(moment.getFullYear(), moment.getMonth(), moment.getDate()));
 }
+
+/** Minutes after midnight, as in a hood's tod: 1290 -> "9:30 pm" */
+export const timeOfDay = (minutes) => clock(`${Math.floor(minutes / 60)}:${minutes % 60}`);
+
+/** An hour of the day as a clock reading: 0 (or 24) "midnight", 12 "noon", 18 "6 pm"; bare drops am and pm. */
+export function hour(h, { bare = false } = {}) {
+  const hh = ((h % 24) + 24) % 24;
+  if (hh === 0) return 'midnight';
+  if (hh === 12) return 'noon';
+  return bare ? String(hh % 12) : `${hh % 12} ${hh < 12 ? 'am' : 'pm'}`;
+}
+
+/** From one hour to another: "4–7 pm", "10 pm–1 am", "11 am–2 pm", "9 pm–midnight". */
+export function hours(from, to) {
+  const a = ((from % 24) + 24) % 24;
+  const b = ((to % 24) + 24) % 24;
+  const plain = (h) => h !== 0 && h !== 12;
+  const sameHalf = plain(a) && plain(b) && a < b && (a < 12) === (b < 12);
+  return `${hour(a, { bare: sameHalf })}–${hour(b)}`;
+}

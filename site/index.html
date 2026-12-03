@@ -84,7 +84,7 @@
 
     <section class="explore" id="explore" aria-labelledby="explore-h" hidden>
       <header class="section-head">
-        <h2 id="explore-h">Where and what</h2>
+        <h2 id="explore-h">Where, what and when</h2>
         <div class="controls">
           <div class="segmented" id="range" role="group" aria-label="Period"></div>
           <div class="segmented" id="mode" role="group" aria-label="Map style"></div>
@@ -123,6 +123,17 @@
           </div>
         </div>
       </div>
+      <figure class="card when" id="when" hidden>
+        <header class="card-head">
+          <h3>Day and hour</h3>
+          <span class="sub" id="when-sub"></span>
+          <button class="link" id="when-table-toggle" type="button" aria-expanded="false" aria-controls="when-table">Show as table</button>
+        </header>
+        <ul class="legend" id="when-legend"></ul>
+        <div id="when-chart"></div>
+        <div id="when-table" class="table-scroll" hidden></div>
+        <figcaption id="when-caption"></figcaption>
+      </figure>
     </section>
 
     <section class="card" aria-labelledby="nearby-h" hidden id="nearby-section">

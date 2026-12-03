@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,16 @@ def built(tmp_path_factory):
             writer = csv.writer(f, quoting=csv.QUOTE_ALL)
             writer.writerow(COLUMNS)
             writer.writerows(rows)
+
+    # Times of day from the map service, in UTC milliseconds (San Diego is UTC-7 in summer)
+    utc = lambda text: int(datetime.fromisoformat(text + "+00:00").timestamp() * 1000)  # noqa: E731
+    (data / "offense_times.csv").write_text("nibrs_uniq,occurred_ms,approved_ms\n" + "".join(f"{uid},{utc(at)},0\n" for uid, at in [
+        ("cur-1", "2026-05-02T04:30:00"),      # 9:30 pm on May 1 in San Diego, though May 2 in UTC
+        ("dup", "2026-04-20T15:05:00"),        # 8:05 am
+        ("cur-2", "2026-04-10T19:00:00"),      # noon: SDPD's way of saying the time is not known
+        ("shaky", "2026-05-08T07:01:00"),      # 12:01 am, the other one
+        ("mislabeled", "2026-05-07T18:00:00"), # a time on another day than the report's own date
+    ]), encoding="utf-8")
 
     # The unofficial layers: a dispatch log with a burglary call in 101 and a noise complaint in 102,
     # and a chatter store with one headline that names 101 and one that names nowhere.
@@ -209,6 +220,19 @@ def test_year_over_year_counts_only_what_was_known_at_the_time(built):
     assert total("city", 90, "cur") == 8
     assert total("city", 365, "cur") == 8
     assert total("city", 365, "prior") == 1           # again only the report that had arrived by then
+
+
+def test_times_of_day_are_san_diegos_and_only_the_known_ones(built):
+    h101 = built["h101"]
+    day = lambda iso: (date.fromisoformat(iso) - b.EPOCH).days  # noqa: E731
+    tod = {d: t for d, t in zip(h101["day"], h101["tod"])}
+    assert tod[day("2026-05-01")] == 21 * 60 + 30      # cur-1, on the day of the report, not the UTC one
+    assert tod[day("2026-04-20")] == 8 * 60 + 5        # dup
+    assert tod[day("2026-04-10")] == -1                # cur-2 at noon: not known
+    assert tod[day("2026-05-07")] == -1                # shaky at 12:01 am: not known
+    assert tod[day("2026-05-05")] == -1                # mislabeled: the time's day disagrees with the report
+    assert tod[day("2026-06-30")] == -1                # newest: not in the times file at all
+    assert built["meta"]["has_times"] and built["meta"]["qa"]["timed_pct"] == round(100 * 2 / 11, 1)
 
 
 def test_city_monthly_matches_offense_count(built):

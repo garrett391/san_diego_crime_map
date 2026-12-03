@@ -85,3 +85,18 @@ def test_every_check_is_recorded_even_when_nothing_is_downloaded(tmp_path, monke
     assert fetch.fetch_one(name, "https://example.test/x", tmp_path, state) == "downloaded"
     assert served["gets"] == 2
     assert state[name]["fetched_at"] == state[name]["checked_at"] > "2026-10-01T15:00:00+00:00"
+
+
+def test_the_times_of_day_come_last_and_a_failure_there_is_reported(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(fetch, "sources", lambda years=None: [("pd_nibrs_2026_datasd.csv", "https://example.test/x")])
+    monkeypatch.setattr(fetch, "_request", lambda url, method="GET": Response(b"a,b\n1,2\n", '"v1"'))
+
+    def service_down(data_dir, state, force=False):
+        raise fetch.times.ServiceError("400: Unable to complete operation.")
+
+    monkeypatch.setattr(fetch.times, "update", service_down)
+    results = fetch.fetch(tmp_path)
+    assert list(results) == ["pd_nibrs_2026_datasd.csv", "offense_times.csv"]
+    assert results["pd_nibrs_2026_datasd.csv"] == "downloaded"
+    assert results["offense_times.csv"] == "failed (400: Unable to complete operation.)"
+    assert "offense_times.csv" in capsys.readouterr().out

@@ -20,6 +20,11 @@ NIBRS_URL = PORTAL + "/police_nibrs/pd_nibrs_{year}_datasd.csv"
 CALLS_URL = PORTAL + "/police_calls_for_service/pd_calls_for_service_{year}_datasd.csv"   # dispatch log
 BEATS_GEOJSON_URL = PORTAL + "/gis_police_beats/pd_beats_datasd.geojson"
 BEAT_CODES_URL = PORTAL + "/gis_police_beats/pd_beat_codes_list_datasd.csv"
+# The same offense records with the time of day, from the map service behind SDPD's crime map. The CSV
+# files above give only the date. See pipeline/times.py.
+TIMES_SERVICE_URL = ("https://webmaps.sandiego.gov/arcgis/rest/services/SDPD/"
+                     "SDPD_NIBRS_Crime_Offenses_Geo/FeatureServer/0/query")
+TIMEZONE = "America/Los_Angeles"  # the service's times are UTC; the page shows San Diego's clock
 
 USER_AGENT = "sd-neighborhood-crime-dashboard/0.1 (personal, non-commercial)"
 

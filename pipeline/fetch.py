@@ -14,7 +14,7 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config
+from . import config, times
 
 STATE_FILE = ".fetch_state.json"
 CHUNK = 1 << 20
@@ -122,6 +122,21 @@ def fetch(data_dir: Path = config.DATA_DIR, years: list[int] | None = None, forc
                 else:
                     time.sleep(2 * attempt)
         _save_state(data_dir, state)
-        size = (data_dir / name).stat().st_size / 1e6 if (data_dir / name).exists() else 0
-        print(f"  {name:38} {results[name]:12} {size:7.1f} MB  {time.monotonic() - started:5.1f}s", flush=True)
+        _report(data_dir, name, results[name], started)
+
+    # The time of day of each offense, from the city's map service rather than a file (times.py).
+    name = times.TIMES_FILE
+    started = time.monotonic()
+    entry = state.setdefault(name, {})
+    try:
+        results[name] = times.update(data_dir, entry, force=force)
+    except Exception as e:  # noqa: BLE001 - optional, like Get It Done: never block the offense files
+        results[name] = f"failed ({e})"
+    _save_state(data_dir, state)
+    _report(data_dir, name, results[name], started)
     return results
+
+
+def _report(data_dir: Path, name: str, result: str, started: float) -> None:
+    size = (data_dir / name).stat().st_size / 1e6 if (data_dir / name).exists() else 0
+    print(f"  {name:38} {result:12} {size:7.1f} MB  {time.monotonic() - started:5.1f}s", flush=True)

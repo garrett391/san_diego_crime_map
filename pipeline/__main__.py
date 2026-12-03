@@ -11,7 +11,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m pipeline", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("fetch", help="download the official SDPD files (offenses, dispatch log) into ./data")
+    p = sub.add_parser("fetch", help="download the official SDPD files (offenses, their times of day, dispatch log) into ./data")
     p.add_argument("--years", type=int, nargs="+", help="only these years (default: all since 2020)")
     p.add_argument("--force", action="store_true", help="download even if the local copy looks current")
 
@@ -34,12 +34,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "fetch":
         from .fetch import fetch
+        from .times import TIMES_FILE
         results = fetch(years=args.years, force=args.force)
         failed = [n for n, r in results.items() if r.startswith("failed")]
-        # Get It Done is an extra layer: the build goes on with the last copy, or without it.
-        optional = [n for n in failed if n.startswith("get_it_done_")]
+        # Get It Done and the times of day are extras: the build goes on with the last copy, or without them.
+        optional = [n for n in failed if n.startswith("get_it_done_") or n == TIMES_FILE]
         if optional:
-            print(f"Some Get It Done downloads failed ({', '.join(optional)}); the build uses what is already on disk.")
+            print(f"Some optional downloads failed ({', '.join(optional)}); the build uses what is already on disk.")
         return 1 if len(failed) > len(optional) else 0
 
     if args.command == "build":

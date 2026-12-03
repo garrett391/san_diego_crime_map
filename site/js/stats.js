@@ -4,6 +4,8 @@
 // A "hood" is one data/hood/<beat>.json file: parallel arrays sorted by day
 //   day[i]   day the offense occurred, counted from meta.epoch
 //   lag[i]   days from the offense to the report being approved
+//   tod[i]   minute of the day it happened (0-1439, San Diego time), or -1 where that is not known;
+//            missing altogether from a build made without the times file (meta.has_times)
 //   off[i]   index into meta.offenses (which gives category and severity)
 //   place[i] index into hood.places ([label, x, y]), or -1
 //   sec[i]   index into hood.sections (the code sections on the report, as text)
@@ -47,6 +49,7 @@ export function context(meta) {
   }
   return {
     meta, today, settled, year: meta.year_days, months, dayMonth,
+    weekday0: (new Date(epochMs).getUTCDay() + 6) % 7,      // day 0's weekday, Monday = 0
     nCat: meta.categories.length,
     nSev: meta.severities.length,
     offCat: meta.offenses.map((o) => o.cat),
@@ -321,6 +324,50 @@ export function records(hood, mask, after, through, { place = null, limit = Infi
   return out;
 }
 
+// ---- the time of day ------------------------------------------------------------------------------
+
+/** The hour a row of weekGrid starts: each runs from 6 am to 6 am the next morning, so a night out stays on one row. */
+export const ROW_STARTS = 6;
+
+/**
+ * Records in a range by day of the week and hour: cells[row][column], a row being a day from ROW_STARTS
+ * to ROW_STARTS the next morning (Monday first), a column an hour from ROW_STARTS. Only records with a
+ * time are placed; `timed` counts them and `total` counts every record the mask keeps.
+ */
+export function weekGrid(hood, mask, ctx, after, through) {
+  const cells = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  let timed = 0;
+  let total = 0;
+  const [a, b] = span(hood, after, through);
+  for (let i = a; i < b; i++) {
+    if (!mask[hood.off[i]]) continue;
+    total++;
+    const t = hood.tod ? hood.tod[i] : -1;
+    if (t < 0) continue;
+    timed++;
+    const hour = Math.floor(t / 60);
+    const night = hour < ROW_STARTS ? 1 : 0;                  // 2 am Saturday belongs to Friday's row
+    const row = (((hood.day[i] - night + ctx.weekday0) % 7) + 7) % 7;
+    cells[row][(hour - ROW_STARTS + 24) % 24]++;
+  }
+  return { cells, timed, total };
+}
+
+/**
+ * The `width` neighbors in a ring of values (the hours of a day go round) with the largest sum, or
+ * the smallest with { least: true }: { start, sum }. Ties go to the earliest start.
+ */
+export function busiest(values, width, { least = false } = {}) {
+  const n = values.length;
+  let best = null;
+  for (let start = 0; start < n; start++) {
+    let sum = 0;
+    for (let k = 0; k < width; k++) sum += values[(start + k) % n];
+    if (!best || (least ? sum < best.sum : sum > best.sum)) best = { start, sum };
+  }
+  return best;
+}
+
 // ---- the area around a point ---------------------------------------------------------------------
 // A point is x, y in 1e-5 degrees, as in hood.places. Over a mile or so the ground is flat enough for
 // a fixed number of metres per degree, the same figures pipeline/build.py uses for a beat's area.
@@ -372,10 +419,12 @@ export function within(hoods, x, y, metres) {
         sectionAt.set(text, sections.length);
         sections.push(text);
       }
-      rows.push([hood.day[i], hood.lag[i], hood.off[i], place, sectionAt.get(text)]);
+      rows.push([hood.day[i], hood.lag[i], hood.off[i], place, sectionAt.get(text), hood.tod ? hood.tod[i] : -1]);
     }
   }
-  rows.sort((a, b) => a[0] - b[0]);
+  rows.sort((a, b) => a[0] - b[0] || a[5] - b[5]);         // by day, then by time, as in a hood file
   const column = (k) => rows.map((r) => r[k]);
-  return { places, sections, day: column(0), lag: column(1), off: column(2), place: column(3), sec: column(4) };
+  return {
+    places, sections, day: column(0), lag: column(1), off: column(2), place: column(3), sec: column(4), tod: column(5),
+  };
 }

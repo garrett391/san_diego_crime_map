@@ -9,6 +9,7 @@ Steps, each a function below:
   classify        attach the dashboard's category and severity to each offense
   load_beats      SDPD beat polygons (one beat = one neighborhood)
   assign_beats    decide which neighborhood each offense belongs to
+  load_times      the time of day of each offense, from data/offense_times.csv (times.py), when there is one
   census.residents  how many people live in each neighborhood (census.py), for per-resident rates
   export          write meta.json, city.json, beats.geojson and one file per neighborhood
 
@@ -27,7 +28,7 @@ from pathlib import Path
 
 import duckdb
 
-from . import categories, census, config
+from . import categories, census, config, times
 
 EPOCH = date(2020, 1, 1)        # "day" numbers in the output count from here
 SIMPLIFY_DEGREES = 0.00003      # about 3 m; shrinks the boundary file from 45 MB to ~0.2 MB
@@ -240,21 +241,47 @@ def assign_beats(con: duckdb.DuckDBPyConnection) -> dict:
     return {"assigned_by": how, "label_matches_address_pct": round(100 * agree / both, 1) if both else None}
 
 
+def load_times(con: duckdb.DuckDBPyConnection, data_dir: Path) -> dict:
+    """When in the day each offense happened, in San Diego's time, from the copy times.py keeps.
+
+    The CSV files give only the date, so without that copy every offense has no time and the page
+    leaves out what depends on one. A time whose day disagrees with the offense's own date is not used,
+    nor is one of the times that stand for "not known" (times.UNKNOWN_TIMES)."""
+    path = data_dir / times.TIMES_FILE
+    if not path.exists() or path.stat().st_size == 0:
+        con.execute('CREATE OR REPLACE TABLE times (id VARCHAR, "at" TIMESTAMP)')
+        return {"times_file": False}
+    con.execute(f"""
+        CREATE OR REPLACE TABLE times AS
+        SELECT trim(nibrs_uniq) AS id,
+               any_value(timezone({_q(config.TIMEZONE)}, to_timestamp(try_cast(occurred_ms AS BIGINT) / 1000))) AS "at"
+        FROM read_csv({_q(path.as_posix())}, all_varchar = true, header = true)
+        WHERE try_cast(occurred_ms AS BIGINT) IS NOT NULL
+        GROUP BY 1
+    """)
+    return {"times_file": True}
+
+
 def finalize(con: duckdb.DuckDBPyConnection) -> date:
     """One tidy table of countable offenses, and the date the data runs through."""
+    unknown = ", ".join(_q(t) for t in times.UNKNOWN_TIMES)
     con.execute(f"""
         CREATE OR REPLACE TABLE final AS
         SELECT id, case_no, occurred,
                CAST(approved AS DATE) AS approved_day,
                date_diff('day', DATE '{EPOCH.isoformat()}', occurred) AS day,
                greatest(date_diff('day', occurred, CAST(approved AS DATE)), 0) AS lag,
+               -- minutes after midnight, San Diego time, when the time is known (load_times)
+               CASE WHEN CAST(t."at" AS DATE) = occurred
+                         AND strftime(t."at", '%H:%M') NOT IN ({unknown})
+                    THEN hour(t."at") * 60 + minute(t."at") END AS tod,
                code, label, category, severity,
                array_to_string(sections, '; ') AS sections,
                address, beat, how,
                -- a dot is drawn only where the point lies in the neighborhood the record is counted in
                CASE WHEN geo_beat IS NOT NULL AND geo_beat = beat THEN CAST(round(lon * 1e5) AS INTEGER) END AS x,
                CASE WHEN geo_beat IS NOT NULL AND geo_beat = beat THEN CAST(round(lat * 1e5) AS INTEGER) END AS y
-        FROM located
+        FROM located LEFT JOIN times t USING (id)
         WHERE category <> {_q(categories.ADMIN)}
     """)
     through = con.execute("SELECT max(approved_day) FROM (SELECT CAST(approved AS DATE) AS approved_day FROM located)").fetchone()[0]
@@ -395,10 +422,13 @@ def export_beats(con: duckdb.DuckDBPyConnection, out_dir: Path, residents: dict[
 
 
 def export_hoods(con: duckdb.DuckDBPyConnection, out_dir: Path, beats: list[int], offense_index: dict[str, int]) -> int:
-    """One columnar file per neighborhood, every countable offense in it, oldest first."""
+    """One columnar file per neighborhood, every countable offense in it, oldest first.
+
+    tod is the minute of the day it happened (0 to 1439, San Diego time), or -1 where that is not known."""
+    # within a day, in the order they happened as far as is known
     cur = con.execute("""
-        SELECT beat, day, lag, code, case_no, sections, address, x, y
-        FROM final WHERE beat IS NOT NULL ORDER BY beat, day, case_no, id
+        SELECT beat, day, lag, code, case_no, sections, address, x, y, coalesce(tod, -1)
+        FROM final WHERE beat IS NOT NULL ORDER BY beat, day, tod NULLS FIRST, case_no, id
     """)
     by_beat: dict[int, list] = {b: [] for b in beats}
     while chunk := cur.fetchmany(50_000):
@@ -411,8 +441,8 @@ def export_hoods(con: duckdb.DuckDBPyConnection, out_dir: Path, beats: list[int]
         place_labels: list[Counter] = []
         place_xy: list[tuple] = []
         section_index: dict[str, int] = {}
-        cols = {k: [] for k in ("day", "lag", "off", "case", "sec", "place")}
-        for day, lag, code, case_no, sections, address, x, y in rows:
+        cols = {k: [] for k in ("day", "lag", "tod", "off", "case", "sec", "place")}
+        for day, lag, code, case_no, sections, address, x, y, tod in rows:
             # A place is one hundred-block: a point on the map when it geocoded, else just its text.
             key = (x, y) if x is not None else (("text", address.upper()) if address else None)
             if key is None:
@@ -427,6 +457,7 @@ def export_hoods(con: duckdb.DuckDBPyConnection, out_dir: Path, beats: list[int]
                     place_labels[p][pretty_address(address)] += 1
             cols["day"].append(day)
             cols["lag"].append(lag)
+            cols["tod"].append(tod)
             cols["off"].append(offense_index[code])
             cols["case"].append(case_no)
             cols["sec"].append(section_index.setdefault(sections, len(section_index)))
@@ -450,6 +481,7 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
     qa.update(classify(con))
     qa["beats"] = load_beats(con, data_dir)
     qa.update(assign_beats(con))
+    qa.update(load_times(con, data_dir))
     residents = census.residents(con, census_blocks)
     if residents:
         qa["census_people"] = sum(r["residents"] + r["left_out"] for r in residents.values())
@@ -457,6 +489,7 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
     through = finalize(con)
     qa["countable_offenses"] = con.execute("SELECT count(*) FROM final").fetchone()[0]
     qa["mapped_pct"] = round(100 * con.execute("SELECT avg((x IS NOT NULL)::INT) FROM final").fetchone()[0], 1)
+    qa["timed_pct"] = round(100 * con.execute("SELECT avg((tod IS NOT NULL)::INT) FROM final").fetchone()[0], 1)
 
     tmp = out_dir.with_name(out_dir.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -490,6 +523,7 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
         "windows": list(WINDOWS),
         "settle_days": SETTLE_DAYS,
         "year_days": YEAR,
+        "has_times": qa["timed_pct"] > 0,          # hood files' tod: whether any offense has a time of day
         "census_year": config.CENSUS_YEAR,
         "min_residents": config.MIN_RESIDENTS,
         "city_residents": sum(r["residents"] for r in residents.values()) if residents else None,
@@ -520,6 +554,10 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
           f"neighborhood from: {qa['assigned_by']}")
     if qa["unknown_codes"]:
         print(f"  note: offense codes not in categories.py (treated as low / public order): {qa['unknown_codes']}")
+    if qa["timed_pct"] > 0:
+        print(f"  times of day: {qa['timed_pct']}% of offenses have one (from SDPD's map service, data/{times.TIMES_FILE})")
+    else:
+        print(f"  note: no times of day, because data/{times.TIMES_FILE} is missing. Run:  python -m pipeline fetch")
     print(f"  {home['name']}: {home['n']:,} offenses since {first_day}")
     if residents:
         print(f"  residents: {meta['city_residents']:,} ({config.CENSUS_YEAR} Census, less {qa['census_left_out']:,} in barracks, "
