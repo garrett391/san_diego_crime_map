@@ -11,7 +11,8 @@ Steps, each a function below:
   assign_beats    decide which neighborhood each offense belongs to
   load_times      the time of day of each offense, from data/offense_times.csv (times.py), when there is one
   census.residents  how many people live in each neighborhood (census.py), for per-resident rates
-  export          write meta.json, city.json, beats.geojson and one file per neighborhood
+  export          write meta.json, city.json, beats.geojson, one file per neighborhood, and
+                  blocks.json, the list of blocks the address search looks through
 
 The unofficial layers are added last, one file per neighborhood each: chatter/ (chatter.py),
 dispatch/ (dispatch.py) and getitdone/ (getitdone.py).
@@ -310,6 +311,7 @@ def last_checked(data_dir: Path) -> str | None:
 
 _ORDINAL = re.compile(r"^0*(\d+)(ST|ND|RD|TH)$", re.IGNORECASE)
 _BLOCK = re.compile(r"^(\d+) (.+)$")
+_BLOCK_LABEL = re.compile(r"^(\d+) block (.+)$")      # what pretty_address makes of a hundred-block
 
 
 def pretty_address(raw: str) -> str:
@@ -421,10 +423,13 @@ def export_beats(con: duckdb.DuckDBPyConnection, out_dir: Path, residents: dict[
     return hoods
 
 
-def export_hoods(con: duckdb.DuckDBPyConnection, out_dir: Path, beats: list[int], offense_index: dict[str, int]) -> int:
+def export_hoods(con: duckdb.DuckDBPyConnection, out_dir: Path, beats: list[int],
+                 offense_index: dict[str, int]) -> tuple[int, list[tuple]]:
     """One columnar file per neighborhood, every countable offense in it, oldest first.
 
-    tod is the minute of the day it happened (0 to 1439, San Diego time), or -1 where that is not known."""
+    tod is the minute of the day it happened (0 to 1439, San Diego time), or -1 where that is not known.
+    Returns the bytes written, and every named block that has a point on the map, as
+    (label, x, y, beat, reports), for the address search (export_blocks)."""
     # within a day, in the order they happened as far as is known
     cur = con.execute("""
         SELECT beat, day, lag, code, case_no, sections, address, x, y, coalesce(tod, -1)
@@ -436,6 +441,7 @@ def export_hoods(con: duckdb.DuckDBPyConnection, out_dir: Path, beats: list[int]
             by_beat.setdefault(row[0], []).append(row[1:])
 
     total_bytes = 0
+    found: list[tuple] = []
     for beat, rows in by_beat.items():
         place_index: dict = {}
         place_labels: list[Counter] = []
@@ -466,7 +472,30 @@ def export_hoods(con: duckdb.DuckDBPyConnection, out_dir: Path, beats: list[int]
                   for labels, (x, y) in zip(place_labels, place_xy)]
         total_bytes += _write(out_dir / "hood" / f"{beat}.json",
                               {"beat": beat, "places": places, "sections": list(section_index), **cols})
-    return total_bytes
+        reports = Counter(cols["place"])
+        found += [(label, x, y, beat, reports[p]) for p, (label, x, y) in enumerate(places) if label and x is not None]
+    return total_bytes, found
+
+
+def export_blocks(out_dir: Path, found: list[tuple]) -> int:
+    """blocks.json: every block the address search can find (site/js/stats.js, findBlocks).
+
+    A block is found by its name, so only one point is kept for a name in a neighborhood: the one with
+    the most reports. (The city's geocoder now and then puts one hundred-block at two points.)
+    To keep the file small a street's name is written once, in `streets`, and `blocks` is one flat
+    list of numbers, six to a block: street, hundred, x, y, beat, reports. An intersection, or any
+    name that is not "<hundred> block <street>", has its whole name in `streets` and -1 for the hundred."""
+    best: dict[tuple, tuple] = {}
+    for label, x, y, beat, n in found:
+        if (label, beat) not in best or n > best[label, beat][4]:
+            best[label, beat] = (label, x, y, beat, n)
+    streets: dict[str, int] = {}
+    flat: list[int] = []
+    for label, x, y, beat, n in sorted(best.values()):
+        m = _BLOCK_LABEL.match(label)
+        street, hundred = (m.group(2), int(m.group(1))) if m else (label, -1)
+        flat += [streets.setdefault(street, len(streets)), hundred, x, y, beat, n]
+    return _write(out_dir / "blocks.json", {"streets": list(streets), "blocks": flat})
 
 
 def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
@@ -508,7 +537,8 @@ def build(data_dir: Path = config.DATA_DIR, out_dir: Path = config.OUT_DIR,
         offenses.append({"code": code, "label": present[code],
                          "cat": categories.CATEGORY_IDS.index(cat), "sev": categories.SEVERITY_IDS.index(sev)})
 
-    hood_bytes = export_hoods(con, tmp, [h["beat"] for h in hoods], offense_index)
+    hood_bytes, found = export_hoods(con, tmp, [h["beat"] for h in hoods], offense_index)
+    export_blocks(tmp, found)
     _write(tmp / "city.json", {**city_monthly(con, through), "compare": comparison_table(con, through)})
 
     first_day = con.execute("SELECT min(occurred) FROM final").fetchone()[0]

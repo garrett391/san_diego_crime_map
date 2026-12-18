@@ -122,6 +122,115 @@ async function loadArea(near) {
   return lastArea;
 }
 
+// ---- finding an address --------------------------------------------------------------------------
+// The other way into an area: type an address, pick the block. The list of blocks (blocks.json, 1.5 MB)
+// is fetched when the box is first used, not with the page. See S.findBlocks for what can be found.
+
+let blocksLoading = null;
+function loadBlocks() {
+  if (!blocksLoading) blocksLoading = json('data/blocks.json').catch((err) => { blocksLoading = null; throw err; });
+  return blocksLoading;
+}
+
+function findBox() {
+  const input = $('find-input');
+  const drop = $('find-drop');
+  const note = $('find-note');
+  const list = $('find-list');
+  let found = [];
+  let active = -1;
+
+  const close = () => {
+    drop.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  };
+  const mark = (i) => {
+    active = i;
+    [...list.children].forEach((li, k) => li.setAttribute('aria-selected', String(k === i)));
+    if (i >= 0) {
+      input.setAttribute('aria-activedescendant', list.children[i].id);
+      list.children[i].scrollIntoView({ block: 'nearest' });
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  };
+  const pick = (block) => {
+    input.value = '';
+    close();
+    input.blur();
+    state.beat = block.beat;
+    state.near = { x: block.x, y: block.y, r: current.area ? current.area.radius.id : RADII[0].id };
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    update();
+  };
+  const show = (message, blocks = []) => {
+    found = blocks;
+    note.textContent = message;
+    list.replaceChildren();
+    blocks.forEach((block, i) => {
+      const li = el('li', null, null, list);
+      li.id = `find-${i}`;
+      li.setAttribute('role', 'option');
+      el('span', null, block.label, li);
+      el('span', 'find-where', `${hoodInfo.get(block.beat).name} · ${plural(block.n, 'report')} since ${ctx.months[0].year}`, li);
+      li.addEventListener('click', () => pick(block));
+    });
+    mark(-1);
+    drop.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  };
+  const search = async () => {
+    const text = input.value;
+    if (!text.trim()) { close(); return; }
+    let index;
+    try {
+      index = await loadBlocks();
+    } catch (err) {
+      console.error(err);
+      if (input.value === text) show('Could not load the list of blocks. Check the connection and type again.');
+      return;
+    }
+    if (input.value !== text) return;                 // more was typed while the list was on its way
+    const { number, sides } = S.parseAddress(text);
+    const blocks = S.findBlocks(index, text).filter((b) => hoodInfo.has(b.beat));
+    if (!blocks.length && number !== null && S.findBlocks(index, sides[0].join(' '), 1).length) {
+      show(`No block with a police report is near number ${number} on that street.`);
+    } else if (!blocks.length) {
+      show(sides.length === 1 && /^\d+$/.test(sides[0].join(''))
+        ? 'Keep typing: the street’s name after the number.'
+        : 'No block with a police report matches that. Try the street’s name alone, or a cross street: “30th & University”.');
+    } else if (number !== null && !blocks[0].exact) {
+      show(`No reports on record in the ${Math.floor(number / 100) * 100} block. The nearest blocks that have one:`, blocks);
+    } else if (number === null && sides.length === 1) {
+      show('The street’s blocks with the most reports. Add a house number for one block.', blocks);
+    } else {
+      show('', blocks);
+    }
+  };
+
+  input.addEventListener('focus', () => { loadBlocks().catch(() => {}); if (input.value.trim()) search(); });
+  input.addEventListener('input', search);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!drop.hidden || input.value) e.preventDefault();      // this Escape is the box's, not the map's
+      input.value = '';
+      close();
+    } else if (drop.hidden || !found.length) {
+      if (e.key === 'Enter') search();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      mark(active < 0 && step < 0 ? found.length - 1 : (active + step + found.length) % found.length);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      pick(found[Math.max(active, 0)]);
+    }
+  });
+  drop.addEventListener('mousedown', (e) => e.preventDefault());      // a click in the list must not take focus first and close it
+  input.addEventListener('blur', close);
+}
+
 // ---- state <-> URL -------------------------------------------------------------------------------
 
 function parseSet(text, n) {
@@ -758,7 +867,8 @@ function renderExplore(hood, mask) {
     note.textContent = total
       ? `${F.int(mapped)} of ${F.int(total)} reports ${range.phrase} are on the map. `
         + `${mapped < total ? 'The rest have no usable address. ' : ''}Circles sit on the block, not the exact address. `
-        + 'Click one for its reports and for the area around it, or another neighborhood to switch to it.'
+        + 'Click one for its reports and for the area around it, or another neighborhood to switch to it. '
+        + 'To start from an address, type it in the box at the top of the page.'
       : 'Nothing in this period matches the filters.';
   }
 
@@ -1227,7 +1337,9 @@ function renderMethod() {
     });
   }
   block('The area around one block', (d) => {
-    el('p', null, 'A block’s pop-up on the map can narrow the whole page to a quarter or half mile around that block, across neighborhood lines. '
+    el('p', null, 'A block’s pop-up on the map can narrow the whole page to a quarter or half mile around that block, across neighborhood lines, '
+      + 'and so can typing an address in the box at the top of the page. That box looks an address up among the blocks the police reports themselves name '
+      + '(a house number is rounded down to its hundred, as theirs are), so a block with no report since 2020 cannot be found; the nearest blocks on the street that have one are offered instead. '
       + 'A report counts when the point of its block falls inside the circle, so the edge is only as exact as a block. '
       + `The ${(100 - qa.mapped_pct).toFixed(1)}% of offenses with no usable address cannot be placed and are left out, so an area’s counts run slightly low beside a neighborhood’s. `
       + 'Nobody has counted the residents of such an area. In place of a rate per resident, its count is set beside what the neighborhood’s own count comes to for an area that size.', d);
@@ -1382,6 +1494,7 @@ async function start() {
   // On a phone the key would cover a third of the map; it starts folded there.
   if (window.matchMedia('(max-width: 640px)').matches) $('map-key').open = false;
   jumpBar();
+  findBox();
   $('reset').addEventListener('click', () => { state.sev = null; state.cat = null; update(); });
   $('area-clear').addEventListener('click', () => goTo(state.beat));
   $('trend-table-toggle').addEventListener('click', (e) => {

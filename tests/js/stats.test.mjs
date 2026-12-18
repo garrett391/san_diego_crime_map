@@ -353,3 +353,75 @@ test('the browser reproduces the pipeline’s year-over-year counts', { skip: !e
     }
   }
 });
+
+// ---- finding a block by its address --------------------------------------------------------------
+
+// streets, then six numbers a block: street, hundred (-1: the name is all there is), x, y, beat, reports
+const blocks = {
+  streets: ['University Ave', 'University Avenue', 'W University Ave', 'University Pl', '30th St & University Ave', '30th St'],
+  blocks: [
+    0, 3000, 10, 10, 1, 47,
+    1, 3000, 11, 11, 1, 3,       // the same block, spelled the other way
+    0, 3100, 20, 10, 1, 29,
+    0, 3900, 90, 10, 2, 60,
+    0, 5000, 99, 10, 2, 5,
+    2, 3000, 5, 5, 3, 2,
+    3, 3000, 7, 7, 3, 1,
+    4, -1, 12, 10, 1, 9,
+    5, 3900, 12, 40, 1, 31,
+  ],
+};
+const labels = (found) => found.map((f) => f.label);
+
+test('parseAddress: the house number, the street, and what is dropped', () => {
+  assert.deepEqual(S.parseAddress('3012 University Avenue, San Diego, CA 92104'), { number: 3012, sides: [['university', 'ave']] });
+  assert.deepEqual(S.parseAddress('3012 University Ave Apt 4'), { number: 3012, sides: [['university', 'ave']] });
+  assert.deepEqual(S.parseAddress('3000 block Fifth Ave.'), { number: 3000, sides: [['5th', 'ave']] });
+  assert.deepEqual(S.parseAddress('30th St').number, null);                    // a numbered street is not a house number
+  assert.deepEqual(S.parseAddress('3012'), { number: null, sides: [['3012']] });   // nor is a number on its own, yet
+  assert.deepEqual(S.parseAddress('30th and University'), { number: null, sides: [['30th'], ['university']] });
+  assert.deepEqual(S.parseAddress('  ').sides, [[]]);
+});
+
+test('streetFit: whole name, start of it, later in it, or not at all', () => {
+  const street = S.streetWords('W University Ave');
+  assert.equal(S.streetFit(['w', 'university', 'ave'], street), 0);
+  assert.equal(S.streetFit(['w', 'univ'], street), 1);
+  assert.equal(S.streetFit(['university'], street), 2);
+  assert.equal(S.streetFit(['univ', 'ave'], street), -1);                      // only the last word may be unfinished
+  assert.equal(S.streetFit(['university', 'ave', 'e'], street), -1);
+});
+
+test('findBlocks: the block of a house number first, then the nearest on the street', () => {
+  const found = S.findBlocks(blocks, '3012 university ave');
+  assert.deepEqual(labels(found), ['3000 block University Ave', '3100 block University Ave', '3000 block W University Ave']);
+  assert.deepEqual(found.map((f) => f.exact), [true, false, true]);
+  assert.deepEqual(found[0], { label: '3000 block University Ave', x: 10, y: 10, beat: 1, n: 47, exact: true });
+});
+
+test('findBlocks: a block the files spell two ways is offered once, at its busier point', () => {
+  const found = S.findBlocks(blocks, '3000 University Avenue');
+  assert.equal(found.filter((f) => f.x === 11).length, 0);
+  assert.equal(found[0].n, 47);
+});
+
+test('findBlocks: a block too far along the street is not offered as near', () => {
+  assert.deepEqual(labels(S.findBlocks(blocks, '4400 University Ave')), ['3900 block University Ave']);
+  assert.deepEqual(S.findBlocks(blocks, '9000 University Ave'), []);
+});
+
+test('findBlocks: without a number, the busiest blocks of the streets that fit, the better fit first', () => {
+  assert.deepEqual(labels(S.findBlocks(blocks, 'univ')),
+    ['3900 block University Ave', '3000 block University Ave', '3100 block University Ave', '5000 block University Ave',
+      '3000 block University Pl', '3000 block W University Ave']);
+  assert.equal(S.findBlocks(blocks, 'univ', 2).length, 2);
+  assert.deepEqual(S.findBlocks(blocks, 'zzz'), []);
+  assert.deepEqual(S.findBlocks(blocks, ''), []);
+});
+
+test('findBlocks: an intersection is found by both streets, in either order', () => {
+  assert.deepEqual(labels(S.findBlocks(blocks, 'University & 30th')), ['30th St & University Ave']);
+  assert.deepEqual(labels(S.findBlocks(blocks, '30th st and univ')), ['30th St & University Ave']);
+  assert.deepEqual(S.findBlocks(blocks, '30th & El Cajon'), []);
+  assert.deepEqual(labels(S.findBlocks(blocks, '30th')), ['3900 block 30th St']);      // one street: its blocks, not its corners
+});

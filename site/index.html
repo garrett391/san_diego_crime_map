@@ -19,6 +19,16 @@
         <label class="visually-hidden" for="hood-select">Neighborhood</label>
         <select id="hood-select" aria-label="Neighborhood"></select>
       </div>
+      <div class="find" id="find">
+        <label class="visually-hidden" for="find-input">Find an address</label>
+        <input id="find-input" type="search" placeholder="Find an address" autocomplete="off" spellcheck="false" enterkeyhint="search"
+               role="combobox" aria-expanded="false" aria-controls="find-list" aria-autocomplete="list"
+               title="Type an address or an intersection to see the reports around it">
+        <div class="find-drop" id="find-drop" hidden>
+          <p class="find-note" id="find-note" role="status"></p>
+          <ul id="find-list" role="listbox" aria-label="Blocks that match"></ul>
+        </div>
+      </div>
       <div class="area" id="area" hidden>
         <span class="filter-label">Within</span>
         <div class="segmented" id="radius" role="group" aria-label="Distance"></div>

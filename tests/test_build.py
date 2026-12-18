@@ -256,6 +256,34 @@ def test_the_unofficial_layers_get_a_file_per_neighborhood(built):
     assert load("getitdone/102.json")["reports"] == [] and load("getitdone/102.json")["logged"] == 1
 
 
+def test_blocks_lists_each_named_block_that_has_a_point(built):
+    index = built["load"]("blocks.json")
+    blocks = [index["blocks"][i:i + 6] for i in range(0, len(index["blocks"]), 6)]
+    assert all(len(block) == 6 for block in blocks)
+    names = {(index["streets"][s], hundred, beat) for s, hundred, _, _, beat, _ in blocks}
+    assert ("University Ave", 3000, 101) in names
+    # a shaky geocode draws no dot and a record without coordinates has none: neither can be found
+    assert not any(street in ("Main St", "Elm St") for street, _, _ in names)
+    # each is a place of its neighborhood's own file, with as many reports as that file has there
+    for s, hundred, x, y, beat, n in blocks:
+        hood = built["load"](f"hood/{beat}.json")
+        label = f"{hundred} block {index['streets'][s]}" if hundred >= 0 else index["streets"][s]
+        place = hood["places"].index([label, x, y])
+        assert n == hood["place"].count(place) > 0
+
+
+def test_blocks_keeps_one_point_for_a_name_and_writes_a_street_once(tmp_path: Path):
+    b.export_blocks(tmp_path, [
+        ("3000 block University Ave", 1, 2, 101, 4), ("3000 block University Ave", 3, 4, 101, 9),
+        ("3100 block University Ave", 5, 6, 101, 1), ("30th St & University Ave", 7, 8, 102, 2),
+    ])
+    index = json.loads((tmp_path / "blocks.json").read_text(encoding="utf-8"))
+    assert sorted(index["streets"]) == ["30th St & University Ave", "University Ave"]
+    street, corner = index["streets"].index("University Ave"), index["streets"].index("30th St & University Ave")
+    blocks = sorted(index["blocks"][i:i + 6] for i in range(0, len(index["blocks"]), 6))
+    assert blocks == sorted([[street, 3000, 3, 4, 101, 9], [street, 3100, 5, 6, 101, 1], [corner, -1, 7, 8, 102, 2]])
+
+
 def test_pretty_address():
     assert b.pretty_address("3000 UNIVERSITY AVE") == "3000 block University Ave"
     assert b.pretty_address("700 05TH AVE") == "700 block 5th Ave"

@@ -428,3 +428,121 @@ export function within(hoods, x, y, metres) {
     places, sections, day: column(0), lag: column(1), off: column(2), place: column(3), sec: column(4), tod: column(5),
   };
 }
+
+// ---- finding a block by its address --------------------------------------------------------------
+// There is no geocoder here. What can be found is a block the police records already name: the
+// pipeline lists every one that has a point on the map in data/blocks.json (pipeline/build.py,
+// export_blocks), and a typed address is matched to those names. A house number is rounded down to
+// its hundred, as the records' own addresses are.
+
+// The city's files spell one street several ways ("University Ave", "University Avenue"), and so do
+// people. Both sides are reduced to the same short forms before they are compared.
+const SHORT = {
+  street: 'st', avenue: 'ave', av: 'ave', boulevard: 'blvd', drive: 'dr', road: 'rd', court: 'ct', place: 'pl',
+  lane: 'ln', circle: 'cir', terrace: 'ter', parkway: 'pkwy', pky: 'pkwy', highway: 'hwy', trail: 'trl',
+  point: 'pt', square: 'sq', plaza: 'plz', cove: 'cv', crescent: 'cres', ridge: 'rdg', mount: 'mt',
+  north: 'n', south: 's', east: 'e', west: 'w',
+  first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th',
+  eighth: '8th', ninth: '9th', tenth: '10th',
+};
+
+/** A street name, or part of one, as the words that are compared: "W. University Avenue" -> ['w', 'university', 'ave'] */
+export function streetWords(text) {
+  return text.toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9]+/).filter(Boolean).map((w) => SHORT[w] || w);
+}
+
+/**
+ * What a typed address asks for: { number, sides }. number is the house number, or null when none was
+ * typed; sides is the street's words, or two lists of them for an intersection ("30th & University").
+ * Whatever follows a comma (the city, the state) and an apartment or unit is dropped.
+ */
+export function parseAddress(text) {
+  const street = text.split(',')[0].replace(/\s(?:apt|unit|suite|ste)\b.*$|#.*$/i, ' ');
+  const parts = street.split(/\s+(?:&|@|and|at)\s+/i).map(streetWords).filter((words) => words.length);
+  if (parts.length >= 2) return { number: null, sides: parts.slice(0, 2) };
+  const words = (parts[0] || []).filter((w) => w !== 'block');
+  const numbered = words.length > 1 && /^\d+[a-z]?$/.test(words[0]);
+  return { number: numbered ? parseInt(words[0], 10) : null, sides: [numbered ? words.slice(1) : words] };
+}
+
+/**
+ * How well typed words fit a street's: 0 when they are the whole name, 1 when the name starts with
+ * them, 2 when they come later in it ("university" in "W University Ave"), -1 when they are not in
+ * it. The last typed word may be unfinished, so "univ" fits as "university" does.
+ */
+export function streetFit(typed, street) {
+  if (!typed.length) return -1;
+  const last = typed.length - 1;
+  for (let at = 0; at + typed.length <= street.length; at++) {
+    let fits = street[at + last].startsWith(typed[last]);
+    for (let k = 0; fits && k < last; k++) fits = street[at + k] === typed[k];
+    if (!fits) continue;
+    if (at > 0) return 2;
+    return typed.length === street.length && street[last] === typed[last] ? 0 : 1;
+  }
+  return -1;
+}
+
+const prepared = new WeakMap();      // blocks.json -> its streets as words, made once
+
+/** How far from the typed house number a block may be and still be offered, in house numbers. */
+export const NEAR_NUMBERS = 500;
+
+/**
+ * The blocks that fit a typed address, best first, at most `limit`: [{ label, x, y, beat, n, exact }].
+ * `index` is data/blocks.json. With a house number the block of that hundred comes first, then the
+ * nearest ones on the street (exact: false), none further than NEAR_NUMBERS. Without one, the street's
+ * blocks with the most reports. An intersection is found by both its streets, in either order. A block
+ * the files spell two ways is offered once for a neighborhood.
+ */
+export function findBlocks(index, text, limit = 8) {
+  const { number, sides } = parseAddress(text);
+  if (!sides[0].length) return [];
+  if (!prepared.has(index)) prepared.set(index, index.streets.map((name) => name.split(' & ').map(streetWords)));
+  const words = prepared.get(index);
+  const hundred = number === null ? null : Math.floor(number / 100) * 100;
+
+  const fits = new Map();            // street index -> how well it fits, for the streets that do
+  words.forEach((names, s) => {
+    let fit = -1;
+    if (sides.length === 2) {
+      if (names.length !== 2) return;
+      const pair = (a, b) => {
+        const first = streetFit(sides[0], names[a]);
+        const second = streetFit(sides[1], names[b]);
+        return first < 0 || second < 0 ? -1 : first + second;
+      };
+      const [straight, crossed] = [pair(0, 1), pair(1, 0)];
+      fit = straight < 0 ? crossed : crossed < 0 ? straight : Math.min(straight, crossed);
+    } else if (names.length === 1) {
+      fit = streetFit(sides[0], names[0]);
+    }
+    if (fit >= 0) fits.set(s, fit);
+  });
+
+  const found = [];
+  const b = index.blocks;
+  for (let i = 0; i < b.length; i += 6) {
+    const fit = fits.get(b[i]);
+    if (fit === undefined) continue;
+    const isBlock = b[i + 1] >= 0;
+    if (hundred !== null && !isBlock) continue;
+    const off = hundred !== null ? Math.abs(b[i + 1] - hundred) : 0;
+    if (off > NEAR_NUMBERS) continue;
+    found.push({
+      label: isBlock ? `${b[i + 1]} block ${index.streets[b[i]]}` : index.streets[b[i]],
+      x: b[i + 2], y: b[i + 3], beat: b[i + 4], n: b[i + 5], exact: off === 0,
+      fit, off, same: `${words[b[i]].map((w) => w.join(' ')).join('&')}|${b[i + 1]}|${b[i + 4]}`,
+    });
+  }
+  found.sort((p, q) => p.fit - q.fit || p.off - q.off || q.n - p.n || (p.label < q.label ? -1 : 1));
+  const seen = new Set();
+  const out = [];
+  for (const { fit, off, same, ...block } of found) {
+    if (seen.has(same)) continue;
+    seen.add(same);
+    out.push(block);
+    if (out.length === limit) break;
+  }
+  return out;
+}

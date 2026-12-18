@@ -79,6 +79,23 @@ button, select { font: inherit; color: inherit; }
   max-width: 60vw;
 }
 .asof { color: var(--muted); font-size: 12px; text-align: right; margin-left: auto; }
+/* the address search: a box, and under it the blocks that match what is typed */
+.find { position: relative; flex: 0 1 230px; min-width: 130px; }
+.find input {
+  width: 100%; padding: 7px 12px; font: inherit; font-size: 13px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+}
+.find input::placeholder { color: var(--muted); }
+.find-drop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: max(100%, 340px); max-width: calc(100vw - 32px);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.find-note { padding: 9px 12px; color: var(--muted); font-size: 12px; }
+.find-note:empty { display: none; }
+.find-drop li { display: grid; gap: 1px; padding: 8px 12px; border-top: 1px solid var(--border); cursor: pointer; }
+.find-drop li:hover, .find-drop li[aria-selected="true"] { background: var(--wash); }
+.find-where { color: var(--muted); font-size: 12px; }
 .jump { display: none; }
 .asof .stale { color: var(--text-2); }     /* the copy is days old: worth a second look */
 /* the area around one block, shown while the page is narrowed to one */
@@ -328,6 +345,19 @@ tr.clickable:hover td { background: var(--wash); }
     background-color: transparent; background-position: right 2px center; border: 0; border-radius: 0;
     font-size: 24px; text-overflow: ellipsis;
   }
+  /* the search shares the neighborhood's line, and takes all of it while it is being typed in */
+  .top-row, .top-row:has(.area:not([hidden])) { display: grid; grid-template-columns: auto minmax(0, 1fr) 140px; align-items: center; }
+  .brand-kicker { grid-area: 1 / 1; }
+  .asof { grid-area: 1 / 2 / auto / -1; }
+  #hood-select { grid-area: 2 / 1 / auto / 3; min-width: 0; width: 100%; }
+  .find { grid-area: 2 / 3; min-width: 0; }
+  .find input { height: 36px; font-size: 16px; padding-inline: 10px; }      /* 16px: iOS zooms into anything smaller */
+  .find:not(:focus-within) input { font-size: 13px; }
+  .top-row:has(.find:focus-within) #hood-select { display: none; }
+  .top-row:has(.find:focus-within) .find { grid-column: 1 / -1; margin-block: 6px; }
+  .area { grid-area: 3 / 1 / auto / -1; }
+  .find-drop { width: 100%; max-height: 60vh; overflow-y: auto; }
+  .find-drop li { padding-block: 11px; }
   .area { order: 3; flex: 1 0 100%; max-width: 100%; padding-bottom: 10px; }
   .area .filter-label { display: none; }
   .area .segmented button { min-height: 36px; }
