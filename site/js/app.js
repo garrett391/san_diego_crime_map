@@ -54,8 +54,9 @@ function el(tag, className, text, parent) {
 
 // near: { x, y, r } when the page is narrowed to the area around one block: the block's point (as in
 // hood.places) and the id of one of RADII. It is replaced, never changed in place.
+// versus: the beats picked to compare with, wherever they are, in the order they were picked.
 const state = {
-  beat: null, near: null, range: '365', sev: null, cat: null, mode: 'dots', hidden: new Set(),
+  beat: null, near: null, versus: [], range: '365', sev: null, cat: null, mode: 'dots', hidden: new Set(),
   chatterKind: 'all', chatterShown: 12, latestShown: LATEST_STEP,
 };
 const data = { meta: null, city: null, beats: null, hoods: new Map(), feeds: new Map() };
@@ -252,6 +253,7 @@ function readHash() {
   state.beat = hoodInfo.has(beat) ? beat : data.meta.home_beat;
   const a = /^(-?\d+)\.(-?\d+)\.(\d+)$/.exec(p.get('a') || '');      // x.y.radius
   state.near = a && RADII.some((r) => r.id === a[3]) ? { x: Number(a[1]), y: Number(a[2]), r: a[3] } : null;
+  state.versus = [...new Set((p.get('v') || '').split('.').map(Number))].filter((b) => hoodInfo.has(b));
   state.range = RANGES.some((r) => r.id === p.get('r')) ? p.get('r') : '365';
   state.sev = parseSet(p.get('s'), ctx.nSev);
   state.cat = parseSet(p.get('c'), ctx.nCat);
@@ -265,6 +267,7 @@ function writeHash() {
   // An area is read against its own neighborhood, so that one is always named, opening one or not.
   if (state.beat !== data.meta.home_beat || state.near) p.set('b', state.beat);
   if (state.near) p.set('a', [state.near.x, state.near.y, state.near.r].join('.'));
+  if (state.versus.length) p.set('v', state.versus.join('.'));
   if (state.range !== '365') p.set('r', state.range);
   if (state.sev) p.set('s', [...state.sev].sort().join('.'));
   if (state.cat) p.set('c', [...state.cat].sort().join('.'));
@@ -1050,9 +1053,60 @@ function renderLatest() {
   }
 }
 
+/** Change which neighborhoods are compared with. Only that part of the page depends on it. */
+function setVersus(beats) {
+  state.versus = beats;
+  writeHash();
+  renderNearby(S.cellMask(ctx, state.cat, state.sev));
+}
+
+/** The menu that adds a neighborhood to the comparison: all of them by name, less those already picked. */
+function renderCompareAdd() {
+  const select = $('compare-add');
+  if (!select.options.length) {
+    el('option', null, '+ Compare with another…', select).value = '';
+    for (const h of [...data.meta.hoods].sort((a, b) => a.name.localeCompare(b.name))) el('option', null, h.name, select).value = h.beat;
+    select.addEventListener('change', () => { if (select.value) setVersus([...state.versus, Number(select.value)]); });
+  }
+  select.value = '';
+  for (const o of select.options) o.disabled = Number(o.value) === state.beat || state.versus.includes(Number(o.value));
+}
+
+/**
+ * How a picked neighborhood compares with the one on screen, in a sentence: all offenses, then the
+ * high-severity ones, since a place can have less crime and more of the serious kind. Per resident where
+ * both have a rate, otherwise per square mile.
+ */
+function versusNote(h, home, cmask, highMask) {
+  const perPerson = h.rated && home.rated;
+  if (!perPerson && !(h.sq_mi && home.sq_mi)) return null;
+  const size = (p) => (perPerson ? p.residents / 1000 : p.sq_mi);
+  const n = (p, mask) => S.compareScope(data.city, String(p.beat), 365, mask).cur;
+  const words = (mask, noun) => {
+    const [a, b] = [n(h, mask), n(home, mask)];
+    const cmp = S.compareRates(a, size(h), b, size(home));
+    const figures = `(${F.rate(a / size(h))} against ${F.rate(b / size(home))})`;
+    if (cmp.verdict === 'few') return `too few ${noun} to compare`;
+    if (cmp.verdict === 'flat') return `about as many ${noun} ${figures}`;
+    const much = cmp.change >= 1 ? `${(cmp.change + 1).toFixed(1)} times as many` : `${F.pct(cmp.change)} ${cmp.change < 0 ? 'fewer' : 'more'}`;
+    return `${much} ${noun} ${figures}`;
+  };
+  const onlyHigh = state.sev && state.sev.size === 1 && state.sev.has(0);
+  return `Per ${perPerson ? '1,000 residents' : 'square mile'}, ${h.name} has ${words(cmask, onlyHigh ? 'high-severity offenses' : 'offenses')}`
+    + `${onlyHigh ? '' : ` and ${words(highMask, 'high-severity ones')}`}, compared with ${home.name}.`
+    + `${perPerson ? '' : ` There is no rate per resident for ${h.rated ? home.name : h.name}.`}`;
+}
+
 function renderNearby(cmask) {
   const home = hoodInfo.get(state.beat);
   const highMask = S.cellMask(ctx, state.cat, new Set([0]));
+  const picked = state.versus.filter((b) => b !== state.beat).map((b) => hoodInfo.get(b));
+  renderCompareAdd();
+  $('compare-notes').replaceChildren();
+  for (const h of picked) {
+    const note = versusNote(h, home, cmask, highMask);
+    if (note) el('p', 'compare-note', note, $('compare-notes'));
+  }
   const counted = data.meta.city_residents !== null;        // false when the pipeline had no census file
   const dash = { text: '–', dim: true };
   // the two per-resident cells of a row, left off the table altogether when nobody was counted
@@ -1071,14 +1125,25 @@ function renderNearby(cmask) {
       nameCell.type = 'button';
       nameCell.addEventListener('click', () => { goTo(h.beat); window.scrollTo({ top: 0, behavior: 'smooth' }); });
     }
+    const isPicked = picked.includes(h);
+    if (isPicked) {
+      const cell = el('span', 'picked-name');
+      cell.append(nameCell);
+      const remove = el('button', 'compare-remove', '✕', cell);
+      remove.type = 'button';
+      remove.title = `Stop comparing with ${h.name}`;
+      remove.setAttribute('aria-label', remove.title);
+      remove.addEventListener('click', () => { setVersus(state.versus.filter((b) => b !== h.beat)); $('compare-add').focus(); });
+      nameCell = cell;
+    }
     return {
       sort: cmp.cur,
-      className: h.beat === state.beat ? 'is-home' : null,
+      className: h.beat === state.beat ? 'is-home' : isPicked ? 'is-picked' : null,
       cells: [nameCell, F.int(cmp.cur), ...people(cmp.cur, h), h.sq_mi ? F.int(cmp.cur / h.sq_mi) : dash,
         F.int(S.compareScope(data.city, scope, 365, highMask).cur), change],
     };
   };
-  const neighbors = home.neighbors.map((b) => hoodInfo.get(b)).filter(Boolean).map(row).sort((a, b) => b.sort - a.sort);
+  const neighbors = home.neighbors.map((b) => hoodInfo.get(b)).filter((h) => h && !picked.includes(h)).map(row).sort((a, b) => b.sort - a.sort);
   const cityCmp = S.compareScope(data.city, 'city', 365, cmask);
   const cityChange = el('span');
   delta(cityChange, cityCmp, '');
@@ -1090,8 +1155,9 @@ function renderNearby(cmask) {
     [{ label: 'Neighborhood' }, { label: 'Offenses', num: true },
       ...(counted ? [{ label: 'Per 1,000 residents', num: true }, { label: 'Residents', num: true }] : []),
       { label: 'Per sq. mile', num: true }, { label: 'High severity', num: true }, { label: 'Change from the year before' }],
-    [row(home), ...neighbors, cityRow]);
-  $('nearby-sub').textContent = `12 months to ${F.date(S.dayToDate(ctx.settled, data.meta.epoch))}, with the filters above. `
+    [row(home), ...picked.map(row), ...neighbors, cityRow]);
+  $('nearby-sub').textContent = `${home.name}, ${picked.length ? 'the ones you picked, ' : ''}and the neighborhoods next door. `
+    + `12 months to ${F.date(S.dayToDate(ctx.settled, data.meta.epoch))}, with the filters above. `
     + (counted
       ? `Residents are the ${data.meta.census_year} Census count; under ${F.int(data.meta.min_residents)} there is no rate. `
         + 'Where many people visit (shops, bars, a beach) the rate runs high, because most of the people there live somewhere else.'

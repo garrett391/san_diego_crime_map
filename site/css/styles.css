@@ -230,6 +230,21 @@ tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--wash); }
 .row-button { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; }
 .row-button:hover { text-decoration: underline; }
+/* a neighborhood picked to compare with: the menu that adds one, what it comes to in words, its row */
+.compare-add {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 10px; font-size: 13px; color: var(--text-2); cursor: pointer; max-width: 100%;
+}
+.compare-add:hover { color: var(--text); }
+#nearby-sub { flex: 1 0 100%; }
+.compare-note { font-size: 15px; margin-bottom: 10px; max-width: 80ch; }
+tr.is-picked td { background: var(--wash); }
+.picked-name { display: inline-flex; align-items: center; gap: 8px; }
+.compare-remove {
+  flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); font-size: 11px; line-height: 1; cursor: pointer;
+}
+.compare-remove:hover { background: var(--wash); color: var(--text); }
 
 .bars { display: grid; gap: 9px; }
 .bar-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; }
@@ -437,6 +452,9 @@ tr.clickable:hover td { background: var(--wash); }
   #nearby td { grid-column: 1 / -1; color: var(--text-2); font-size: 13px; font-weight: 400; text-align: left; }
   #nearby td:first-child { grid-area: 1 / 1; color: var(--text); font-family: var(--display); font-size: 19px; font-weight: 600; }
   #nearby td:first-child .row-button { text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 4px; }
+  .compare-add { width: 100%; min-height: 40px; font-size: 16px; }
+  tr.is-picked td { background: none; }
+  .compare-remove { width: 40px; height: 40px; margin-block: -8px; font-size: 13px; }
   #nearby td[data-col="Offenses"] { grid-area: 1 / 2; align-self: baseline; color: var(--text); font-size: 16px; font-weight: 600; }
   #nearby td[data-col="Per 1,000 residents"]::after { content: " per 1,000 residents"; }
   #nearby td[data-col="High severity"]::after { content: " high severity"; }

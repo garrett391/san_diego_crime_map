@@ -112,6 +112,20 @@ test('compareScope sums the selected cells of the pipeline table', () => {
   assert.equal(S.compareScope(city, '999', 365, S.cellMask(ctx, null, null)).cur, 0);
 });
 
+test('compareRates: two places of different size, and whether they differ by more than chance', () => {
+  // half the residents and half the offenses: the same rate
+  assert.deepEqual(S.compareRates(100, 10000, 200, 20000), { change: 0, verdict: 'flat' });
+  // fewer offenses, but far fewer residents: the rate is higher
+  const higher = S.compareRates(68, 14687, 128, 38572);
+  assert.equal(higher.verdict, 'up');
+  assert.equal(higher.change.toFixed(2), '0.40');
+  assert.equal(S.compareRates(128, 38572, 68, 14687).verdict, 'down');
+  assert.equal(S.compareRates(22, 10000, 34, 20000).verdict, 'flat');        // 29% higher, but on counts this small that is chance
+  assert.equal(S.compareRates(10300, 10000, 10000, 10000).verdict, 'flat');  // beyond chance, but under 5%
+  assert.equal(S.compareRates(5, 10000, 9, 10000).verdict, 'few');
+  assert.deepEqual(S.compareRates(50, 10000, 0, 10000), { change: null, verdict: 'few' });
+});
+
 test('perThousand: a rate only where enough people live, and standing among the rates there are', () => {
   assert.equal(S.perThousand(1575, { residents: 38572, rated: true }).toFixed(1), '40.8');
   assert.equal(S.perThousand(437, { residents: 256, rated: false }), null);    // a park: nearly everyone is a visitor

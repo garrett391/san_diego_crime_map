@@ -157,6 +157,22 @@ export function standing(rate, rates) {
   return { place: 1 + known.filter((r) => r > rate).length, of: known.length };
 }
 
+/**
+ * Is one place's rate different from another's by more than chance? n is a place's count and size what
+ * it is divided by (residents, or square miles). `change` is how far the first rate is from the second
+ * (0.4: 40% higher). The verdicts and the bar for them are judge()'s, except that chance is worked out
+ * for places of unequal size: were the rates the same, the two counts would split as the sizes do.
+ */
+export function compareRates(n, size, otherN, otherSize) {
+  const change = otherN > 0 ? (n / size) / (otherN / otherSize) - 1 : null;
+  const total = n + otherN;
+  if (change === null || total < 30) return { change, verdict: 'few' };
+  const share = size / (size + otherSize);
+  const z = (n - total * share) / Math.sqrt(total * share * (1 - share));
+  if (Math.abs(z) >= 2 && Math.abs(change) >= 0.05) return { change, verdict: change < 0 ? 'down' : 'up' };
+  return { change, verdict: 'flat' };
+}
+
 /** Per category: this window vs the year before, compared the same way as compare(). */
 export function compareByCategory(hood, mask, ctx, windowDays) {
   const to = ctx.settled;
